@@ -302,7 +302,7 @@ fun SettingsDialog(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Storage Mode: 100% Offline SQLite (Zero network permissions)",
+                    text = "Storage Mode: Local Room SQLite (SMS & ledger stay on-device; AI Coach uses free Gemini tier)",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )

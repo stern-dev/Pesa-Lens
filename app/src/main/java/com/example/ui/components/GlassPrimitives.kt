@@ -69,9 +69,13 @@ fun GlassFilterChip(
         colors = FilterChipDefaults.filterChipColors(
             containerColor = glass.glassChip,
             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer
+            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            disabledContainerColor = glass.glassChip.copy(alpha = 0.45f),
+            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+            disabledLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         ),
         border = FilterChipDefaults.filterChipBorder(
             enabled = true,
@@ -99,7 +103,9 @@ fun GlassOutlinedButton(
         shape = MaterialTheme.shapes.small,
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = glass.glassChip.copy(alpha = 0.60f),
-            contentColor = MaterialTheme.colorScheme.onSurface
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = glass.glassChip.copy(alpha = 0.35f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
         ),
         border = BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.78f)),
         content = content
@@ -121,7 +127,9 @@ fun GlassTonalButton(
         shape = MaterialTheme.shapes.small,
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            disabledContainerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.40f),
+            disabledContentColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.55f)
         ),
         border = BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.65f)),
         content = content
@@ -155,14 +163,30 @@ fun GlassTextField(
             focusedContainerColor = glass.glassInput,
             unfocusedContainerColor = glass.glassInput,
             errorContainerColor = glass.glassInput,
+            disabledContainerColor = glass.glassInput.copy(alpha = 0.55f),
             focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = glass.glassRimBorder.copy(alpha = 0.62f),
             errorBorderColor = MaterialTheme.colorScheme.error,
             focusedLabelColor = MaterialTheme.colorScheme.primary,
             unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
             errorLabelColor = MaterialTheme.colorScheme.error,
+            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             focusedTextColor = MaterialTheme.colorScheme.onSurface,
             unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+            disabledTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedPrefixColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedPrefixColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedSuffixColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedSuffixColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unfocusedSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            errorSupportingTextColor = MaterialTheme.colorScheme.error,
             cursorColor = MaterialTheme.colorScheme.primary
         ),
         modifier = modifier
@@ -183,9 +207,12 @@ fun GlassDropdownMenu(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         containerColor = glass.glassDialog,
-        border = BorderStroke(1.dp, glass.glassRimBorder),
-        content = content
-    )
+        border = BorderStroke(1.dp, glass.glassRimBorder)
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            content()
+        }
+    }
 }
 
 @Composable
@@ -244,15 +271,17 @@ fun GlassAlertDialog(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (dismissButton != null) {
-                        dismissButton()
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (dismissButton != null) {
+                            dismissButton()
+                        }
+                        confirmButton()
                     }
-                    confirmButton()
                 }
             }
         }

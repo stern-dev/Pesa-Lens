@@ -87,6 +87,8 @@ fun InsightsAndHealthScreen(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
                     text = { Text(label, maxLines = 1) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("insights_tab_$idx")
                 )
             }
@@ -236,7 +238,7 @@ fun InsightsAndHealthScreen(
                     }
 
                     item {
-                        AiExplanationPanel(state = aiState, title = "On-Device Intelligence Brief")
+                        AiExplanationPanel(state = aiState, title = "Gemini Intelligence Brief")
                     }
 
                     items(state.insights, key = { it.id }) { insight ->

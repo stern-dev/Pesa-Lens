@@ -582,6 +582,47 @@ class PesaLensRepository(
         dao.upsertObligation(existing.copy(paid = paid, updatedAtMillis = System.currentTimeMillis()))
     }
 
+    suspend fun toggleObligationReminder(obligationId: String, enabled: Boolean): Result<Unit> = runLocalOp {
+        val existing = dao.getObligation(obligationId) ?: return@runLocalOp
+        dao.upsertObligation(
+            existing.copy(
+                reminderEnabled = enabled,
+                lastNotifiedDueMillis = if (enabled) null else existing.lastNotifiedDueMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun markObligationCalendarAdded(
+        obligationId: String,
+        addedAtMillis: Long = System.currentTimeMillis()
+    ): Result<Unit> = runLocalOp {
+        val existing = dao.getObligation(obligationId) ?: return@runLocalOp
+        dao.upsertObligation(
+            existing.copy(
+                calendarAddedAtMillis = addedAtMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun markObligationNotified(
+        obligationId: String,
+        notifiedDueMillis: Long
+    ): Result<Unit> = runLocalOp {
+        val existing = dao.getObligation(obligationId) ?: return@runLocalOp
+        dao.upsertObligation(
+            existing.copy(
+                lastNotifiedDueMillis = notifiedDueMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun getAllObligationsOnce(): List<UpcomingObligation> = withContext(Dispatchers.IO) {
+        dao.getObligationsOnce().map { it.toModel() }
+    }
+
     suspend fun settleObligationWithAccount(
         obligation: UpcomingObligation,
         accountId: String,
@@ -595,7 +636,8 @@ class PesaLensRepository(
 
         val now = System.currentTimeMillis()
         val isRecurring = obligation.resolvedFrequency != ObligationFrequency.ONE_TIME
-        val nextDueMillis = if (isRecurring) {
+        val shouldAdvance = isRecurring && obligation.autoAdvanceOnPay
+        val nextDueMillis = if (shouldAdvance) {
             LocaleFormatter.advanceDueDateMillis(obligation.dueDateMillis, obligation.resolvedFrequency, timezoneId)
         } else {
             obligation.dueDateMillis
@@ -620,9 +662,10 @@ class PesaLensRepository(
             val liveOb = dao.getObligation(obligation.id) ?: obligation.toEntity(obligation.id, now)
             dao.upsertObligation(
                 liveOb.copy(
-                    paid = !isRecurring,
+                    paid = !shouldAdvance,
                     dueDateMillis = nextDueMillis,
                     accountId = accountId,
+                    lastNotifiedDueMillis = if (shouldAdvance) null else liveOb.lastNotifiedDueMillis,
                     updatedAtMillis = now
                 )
             )
@@ -645,15 +688,16 @@ class PesaLensRepository(
                 txType = mappedTxType,
                 category = mappedCategory,
                 accountId = accountId,
+                referenceNumber = obligation.payeeReference.trim().take(64).ifBlank { null },
                 source = TransactionSource.MANUAL.name,
-                notes = "Settled ${obligation.resolvedFrequency.label.lowercase()} obligation",
+                notes = "Settled ${obligation.resolvedFrequency.label.lowercase()} bill",
                 recurring = isRecurring,
                 essential = obligation.essential
             )
             dao.upsertTransaction(tx.toEntity(newId("tx"), now))
         }
 
-        if (isRecurring) nextDueMillis else null
+        if (shouldAdvance) nextDueMillis else null
     }
 
     suspend fun addDebt(debt: DebtAccount): Result<String> = runLocalCreate {
@@ -1099,8 +1143,15 @@ class PesaLensRepository(
             essential = essential,
             paid = paid,
             accountId = accountId.trim().take(128),
+            payeeReference = payeeReference.trim().take(80),
+            reminderEnabled = reminderEnabled,
+            reminderDaysBefore = reminderDaysBefore.coerceIn(0, 30),
+            reminderHour = reminderHour.coerceIn(0, 23),
+            autoAdvanceOnPay = autoAdvanceOnPay,
+            calendarAddedAtMillis = calendarAddedAtMillis,
+            lastNotifiedDueMillis = lastNotifiedDueMillis,
             sampleRecord = sampleRecord,
-            createdAtMillis = nowMillis,
+            createdAtMillis = createdAt ?: nowMillis,
             updatedAtMillis = nowMillis
         )
 

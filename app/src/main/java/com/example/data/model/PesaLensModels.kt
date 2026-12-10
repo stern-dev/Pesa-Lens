@@ -624,6 +624,13 @@ data class UpcomingObligation(
     val essential: Boolean = true,
     val paid: Boolean = false,
     val accountId: String = "",
+    val payeeReference: String = "",
+    val reminderEnabled: Boolean = true,
+    val reminderDaysBefore: Int = 3,
+    val reminderHour: Int = 9,
+    val autoAdvanceOnPay: Boolean = true,
+    val calendarAddedAtMillis: Long? = null,
+    val lastNotifiedDueMillis: Long? = null,
     val sampleRecord: Boolean = false,
     val createdAt: Long? = null,
     val updatedAt: Long? = null
@@ -631,6 +638,7 @@ data class UpcomingObligation(
     val resolvedType: ObligationType get() = safeEnum(obligationType, ObligationType.OTHER)
     val resolvedFrequency: ObligationFrequency get() = safeEnum(frequency, ObligationFrequency.MONTHLY)
 
+    @Suppress("UNCHECKED_CAST")
     fun toCreateMap(): Map<String, Any> = mapOf(
         "title" to title.trim().take(80),
         "obligationType" to resolvedType.name,
@@ -640,10 +648,17 @@ data class UpcomingObligation(
         "essential" to essential,
         "paid" to paid,
         "accountId" to accountId.trim().take(128),
+        "payeeReference" to payeeReference.trim().take(80),
+        "reminderEnabled" to reminderEnabled,
+        "reminderDaysBefore" to reminderDaysBefore.coerceIn(0, 30),
+        "reminderHour" to reminderHour.coerceIn(0, 23),
+        "autoAdvanceOnPay" to autoAdvanceOnPay,
+        "calendarAddedAtMillis" to calendarAddedAtMillis,
+        "lastNotifiedDueMillis" to lastNotifiedDueMillis,
         "sampleRecord" to sampleRecord,
         "createdAt" to System.currentTimeMillis(),
         "updatedAt" to System.currentTimeMillis()
-    )
+    ).filterValues { it != null } as Map<String, Any>
 }
 
 @Keep

@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,12 +23,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -34,6 +47,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,39 +56,65 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.ContributionFrequency
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.SavingsGoal
+import com.example.domain.engine.BudgetAlertSummary
 import com.example.domain.engine.DashboardPeriod
+import com.example.domain.engine.FinancialAnalyticsEngine
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.engine.SavingsGoalsDashboardSummary
 import com.example.ui.PesaLensUiState
 import com.example.ui.components.CashFlowBarChart
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassFilterChip
+import com.example.ui.components.GlassOutlinedButton
 import com.example.ui.components.MoneyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.PesaLensThemeTokens
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PulseScreen(
     state: PesaLensUiState.Ready,
+    dismissedBudgetAlertFingerprint: String? = null,
+    onDismissBudgetAlert: (String) -> Unit = {},
     onSelectPeriod: (DashboardPeriod, Long?, Long?) -> Unit,
     onQuickAddTransaction: () -> Unit,
     onOpenImport: () -> Unit,
     onOpenDecisionRoom: () -> Unit,
+    onOpenBudgets: () -> Unit,
+    onOpenGoals: () -> Unit,
     onOpenInsights: () -> Unit,
+    onContributeGoal: (SavingsGoal, Double, String, String?) -> Unit,
     onCompleteOnboarding: (String, String, String, String, Boolean) -> Unit,
     onAddAccount: (FinancialAccount) -> Unit,
     onSeedSample: () -> Unit
 ) {
     val cur = state.locale.currencyCode
     val summary = state.summary
+    val budgetAlertSummary = remember(summary.budgetStatuses) {
+        FinancialAnalyticsEngine.evaluateBudgetAlerts(summary.budgetStatuses)
+    }
+    val savingsGoalsSummary = remember(summary.goalProjections) {
+        FinancialAnalyticsEngine.summarizeSavingsGoals(summary.goalProjections)
+    }
+    val showBudgetAlertBanner = budgetAlertSummary != null &&
+        budgetAlertSummary.fingerprint != dismissedBudgetAlertFingerprint
     var showFormulaDetails by remember { mutableStateOf(false) }
     var showCustomRangePicker by remember { mutableStateOf(false) }
+    var topUpTargetGoal by remember { mutableStateOf<SavingsGoal?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -112,8 +152,22 @@ fun PulseScreen(
             }
         }
 
-        // Kenyan Obsidian Glass Net Position Hero Card
+        // Quick Budget Threshold Alert Banner + Kenyan Obsidian Glass Net Position Hero Card
         item {
+            AnimatedVisibility(visible = showBudgetAlertBanner) {
+                budgetAlertSummary?.let { alert ->
+                    Column {
+                        QuickBudgetAlertBanner(
+                            alertSummary = alert,
+                            localeTag = state.locale.resolvedLocaleTag,
+                            onOpenBudgets = onOpenBudgets,
+                            onDismiss = { onDismissBudgetAlert(alert.fingerprint) }
+                        )
+                        Spacer(Modifier.height(14.dp))
+                    }
+                }
+            }
+
             val glass = PesaLensThemeTokens.glass
             EditorialCard(
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -288,6 +342,32 @@ fun PulseScreen(
             }
         }
 
+        // Savings Goal Tracking Card (aggregate + featured goal target/current progress & ETA)
+        item {
+            SectionHeader(
+                title = stringResource(R.string.savings_tracker_title),
+                subtitle = stringResource(R.string.savings_tracker_subtitle),
+                trailing = {
+                    TextButton(
+                        onClick = onOpenGoals,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("savings_goal_open_goals_header_button")
+                    ) {
+                        Text(stringResource(R.string.savings_tracker_open_goals))
+                    }
+                }
+            )
+            SavingsGoalTrackingCard(
+                savingsSummary = savingsGoalsSummary,
+                currencyCode = cur,
+                datePattern = state.locale.dateFormatPattern,
+                timezoneId = state.locale.timezoneId,
+                onQuickTopUp = { goal -> topUpTargetGoal = goal },
+                onOpenGoals = onOpenGoals
+            )
+        }
+
         // Financial Alerts & Top Insights Banner
         if (state.insights.isNotEmpty()) {
             item {
@@ -391,42 +471,6 @@ fun PulseScreen(
             }
         }
 
-        // Savings Goals Progress Snapshot
-        if (summary.goalProjections.isNotEmpty()) {
-            item {
-                SectionHeader(title = "Savings Goal Progress")
-                EditorialCard {
-                    summary.goalProjections.forEach { g ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(g.goal.title, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                text = "${g.progressPct.toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { (g.progressPct / 100.0).toFloat().coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxWidth().height(7.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${LocaleFormatter.formatMoney(g.goal.currentAmount, cur)} of ${LocaleFormatter.formatMoney(g.goal.targetAmount, cur)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-            }
-        }
-
         // Recent Transactions
         item {
             SectionHeader(title = "Recent Activity")
@@ -455,9 +499,28 @@ fun PulseScreen(
     if (showCustomRangePicker) {
         val pickerState = rememberDateRangePickerState()
         val glass = PesaLensThemeTokens.glass
+        val pickerColors = DatePickerDefaults.colors(
+            containerColor = glass.glassDialog,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            headlineContentColor = MaterialTheme.colorScheme.onSurface,
+            weekdayContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            subheadContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            yearContentColor = MaterialTheme.colorScheme.onSurface,
+            currentYearContentColor = MaterialTheme.colorScheme.primary,
+            selectedYearContainerColor = MaterialTheme.colorScheme.primary,
+            selectedYearContentColor = MaterialTheme.colorScheme.onPrimary,
+            dayContentColor = MaterialTheme.colorScheme.onSurface,
+            disabledDayContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            selectedDayContainerColor = MaterialTheme.colorScheme.primary,
+            selectedDayContentColor = MaterialTheme.colorScheme.onPrimary,
+            dayInSelectionRangeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            dayInSelectionRangeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            todayContentColor = MaterialTheme.colorScheme.primary,
+            todayDateBorderColor = MaterialTheme.colorScheme.primary
+        )
         DatePickerDialog(
             onDismissRequest = { showCustomRangePicker = false },
-            colors = DatePickerDefaults.colors(containerColor = glass.glassDialog),
+            colors = pickerColors,
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -476,10 +539,22 @@ fun PulseScreen(
         ) {
             DateRangePicker(
                 state = pickerState,
-                colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
+                colors = pickerColors.copy(containerColor = Color.Transparent),
                 modifier = Modifier.height(420.dp)
             )
         }
+    }
+
+    topUpTargetGoal?.let { activeGoal ->
+        ContributeGoalDialog(
+            goal = activeGoal,
+            accounts = state.accounts,
+            currencyCode = cur,
+            availableGoals = state.savingsGoals,
+            onSelectGoal = { picked -> topUpTargetGoal = picked },
+            onDismiss = { topUpTargetGoal = null },
+            onContribute = onContributeGoal
+        )
     }
 }
 
@@ -542,5 +617,438 @@ private fun RecentTransactionRow(
             formatted = "$signPrefix${LocaleFormatter.formatMoney(tx.amount, currencyCode)}",
             color = if (isCredit) glass.positive else MaterialTheme.colorScheme.onSurface
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuickBudgetAlertBanner(
+    alertSummary: BudgetAlertSummary,
+    localeTag: String,
+    onOpenBudgets: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val glass = PesaLensThemeTokens.glass
+    val hasOver = alertSummary.hasOverBudget
+    val accentColor = if (hasOver) glass.negative else glass.goldAccent
+    val containerColor = if (hasOver) {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.86f)
+    } else {
+        glass.glassSurface
+    }
+    val topStatus = alertSummary.topItem.status
+    val topCurrency = topStatus.budget.resolvedCurrency
+    val topLocale = topStatus.budget.resolvedLocaleTag.ifBlank { localeTag }
+    val titleText = if (hasOver) {
+        "${stringResource(R.string.budget_alert_title_over)} (${alertSummary.items.size})"
+    } else {
+        "${stringResource(R.string.budget_alert_title_near)} (${alertSummary.items.size})"
+    }
+
+    EditorialCard(
+        containerColor = containerColor,
+        borderColor = accentColor.copy(alpha = 0.82f),
+        modifier = Modifier
+            .clickable(onClick = onOpenBudgets)
+            .testTag("budget_threshold_alert_banner")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = titleText,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("dismiss_budget_alert_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.budget_alert_dismiss_cd),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            alertSummary.items.take(3).forEach { alertItem ->
+                val item = alertItem.status
+                val badgeBg = when {
+                    item.overBudget -> MaterialTheme.colorScheme.errorContainer
+                    else -> glass.goldAccent.copy(alpha = 0.22f)
+                }
+                val badgeFg = when {
+                    item.overBudget -> MaterialTheme.colorScheme.onErrorContainer
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                StatusBadge(
+                    text = "${item.budget.category} ${item.usagePct.roundToInt()}%",
+                    containerColor = badgeBg,
+                    contentColor = badgeFg
+                )
+            }
+            if (alertSummary.items.size > 3) {
+                StatusBadge(
+                    text = "+${alertSummary.items.size - 3} more",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val spentText = LocaleFormatter.formatMoney(topStatus.actualSpent, topCurrency, localeTag = topLocale)
+            val limitText = LocaleFormatter.formatMoney(topStatus.budget.limitAmount, topCurrency, localeTag = topLocale)
+            val thresholdNote = if (alertSummary.topItem.triggeredByCustomThreshold) {
+                " • ${topStatus.budget.alertThresholdPct}% alert"
+            } else {
+                ""
+            }
+            Text(
+                text = "${topStatus.budget.category}: $spentText / $limitText (${topStatus.budget.resolvedPeriod.label.lowercase()}$thresholdNote)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.testTag("budget_alert_review_action")
+            ) {
+                Text(
+                    text = stringResource(R.string.budget_alert_review_action),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavingsGoalTrackingCard(
+    savingsSummary: SavingsGoalsDashboardSummary?,
+    currencyCode: String,
+    datePattern: String,
+    timezoneId: String,
+    onQuickTopUp: (SavingsGoal) -> Unit,
+    onOpenGoals: () -> Unit
+) {
+    val glass = PesaLensThemeTokens.glass
+    EditorialCard(
+        containerColor = glass.glassSurface,
+        borderColor = glass.glassRimBorder,
+        modifier = Modifier.testTag("savings_goal_tracking_card")
+    ) {
+        if (savingsSummary == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Savings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.savings_tracker_empty_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = stringResource(R.string.savings_tracker_empty_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(
+                progress = { 0f },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("savings_goal_aggregate_progress"),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                strokeCap = StrokeCap.Round
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = onOpenGoals,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("savings_goal_open_goals_button")
+            ) {
+                Text(stringResource(R.string.savings_tracker_create_first_goal))
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            return@EditorialCard
+        }
+
+        // 1. Aggregate Progress Summary
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "TOTAL SAVED ACROSS ${savingsSummary.goalCount} ${if (savingsSummary.goalCount == 1) "GOAL" else "GOALS"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(2.dp))
+                MoneyAmountText(
+                    formatted = LocaleFormatter.formatMoney(savingsSummary.totalSaved, currencyCode),
+                    isTitle = true,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "Target: ${LocaleFormatter.formatMoney(savingsSummary.totalTarget, currencyCode)} • ${LocaleFormatter.formatMoney(savingsSummary.totalRemaining, currencyCode)} left",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            StatusBadge(
+                text = "${savingsSummary.aggregateProgressPct.roundToInt()}% total",
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        val animatedAggregate by animateFloatAsState(
+            targetValue = (savingsSummary.aggregateProgressPct / 100.0).toFloat().coerceIn(0f, 1f),
+            label = "aggregateGoalProgress"
+        )
+        LinearProgressIndicator(
+            progress = { animatedAggregate },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .testTag("savings_goal_aggregate_progress"),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            strokeCap = StrokeCap.Round
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        // 2. Featured Goal Spotlight
+        val featured = savingsSummary.featuredGoal
+        val featuredCompleted = featured.remainingAmount <= 0.0 && featured.goal.targetAmount > 0.0
+        val paceStatusLabel = when {
+            featuredCompleted -> "Reached"
+            featured.onTrack -> "On Track"
+            featured.projectedMonthsToComplete == null -> "Set Pace"
+            else -> "Needs Boost"
+        }
+        val paceBg = when {
+            featuredCompleted || featured.onTrack -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            featured.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+            else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f)
+        }
+        val paceFg = when {
+            featuredCompleted || featured.onTrack -> MaterialTheme.colorScheme.onPrimaryContainer
+            featured.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.onSecondaryContainer
+            else -> MaterialTheme.colorScheme.onTertiaryContainer
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .background(glass.glassChip)
+                .border(BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.55f)), MaterialTheme.shapes.small)
+                .padding(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = featured.goal.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Featured • ${featured.goal.resolvedType.label}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                StatusBadge(
+                    text = paceStatusLabel,
+                    containerColor = paceBg,
+                    contentColor = paceFg
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MoneyAmountText(
+                    formatted = LocaleFormatter.formatMoney(featured.goal.currentAmount, currencyCode),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "of ${LocaleFormatter.formatMoney(featured.goal.targetAmount, currencyCode)} (${featured.progressPct.roundToInt()}%)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            val animatedFeatured by animateFloatAsState(
+                targetValue = (featured.progressPct / 100.0).toFloat().coerceIn(0f, 1f),
+                label = "featuredGoalProgress"
+            )
+            LinearProgressIndicator(
+                progress = { animatedFeatured },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("savings_goal_featured_progress"),
+                color = if (featuredCompleted || featured.onTrack) glass.positive else glass.goldAccent,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                strokeCap = StrokeCap.Round
+            )
+
+            Spacer(Modifier.height(6.dp))
+            val targetDateText = LocaleFormatter.formatDate(featured.goal.targetDateMillis, datePattern, timezoneId)
+            val freqUnit = if (featured.goal.resolvedFrequency == ContributionFrequency.WEEKLY) "wk" else "mo"
+            val etaCaption = when {
+                featuredCompleted -> "Target reached • Due $targetDateText"
+                featured.projectedMonthsToComplete != null ->
+                    "~${featured.projectedMonthsToComplete} mo ETA at ${LocaleFormatter.formatCompactMoney(featured.goal.plannedContribution, currencyCode)}/$freqUnit • Target $targetDateText"
+                else -> "${LocaleFormatter.formatMoney(featured.remainingAmount, currencyCode)} to go • Target $targetDateText"
+            }
+            Text(
+                text = etaCaption,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (savingsSummary.goalCount > 1) {
+            Spacer(Modifier.height(8.dp))
+            val remainingOther = savingsSummary.goalCount - 1
+            val completedSuffix = if (savingsSummary.completedCount > 0) {
+                " • ${savingsSummary.completedCount} completed"
+            } else {
+                ""
+            }
+            Text(
+                text = "+$remainingOther more ${if (remainingOther == 1) "goal" else "goals"} tracked$completedSuffix",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = { onQuickTopUp(featured.goal) },
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("savings_goal_quick_top_up_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.savings_tracker_quick_top_up), maxLines = 1)
+            }
+            GlassOutlinedButton(
+                onClick = onOpenGoals,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("savings_goal_open_goals_button")
+            ) {
+                Text(stringResource(R.string.savings_tracker_all_goals), maxLines = 1)
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }

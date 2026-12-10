@@ -39,12 +39,34 @@ data class BudgetStatusItem(
     val nearThreshold: Boolean
 )
 
+data class BudgetAlertItem(
+    val status: BudgetStatusItem,
+    val triggeredByCustomThreshold: Boolean
+)
+
+data class BudgetAlertSummary(
+    val items: List<BudgetAlertItem>,
+    val hasOverBudget: Boolean,
+    val topItem: BudgetAlertItem,
+    val fingerprint: String
+)
+
 data class GoalProjectionItem(
     val goal: SavingsGoal,
     val progressPct: Double,
     val remainingAmount: Double,
     val projectedMonthsToComplete: Int?,
     val onTrack: Boolean
+)
+
+data class SavingsGoalsDashboardSummary(
+    val totalSaved: Double,
+    val totalTarget: Double,
+    val totalRemaining: Double,
+    val aggregateProgressPct: Double,
+    val goalCount: Int,
+    val completedCount: Int,
+    val featuredGoal: GoalProjectionItem
 )
 
 data class EmergencyFundAnalysis(
@@ -354,5 +376,86 @@ object FinancialAnalyticsEngine {
             }
         }
         return pairs.take(10)
+    }
+
+    const val DEFAULT_BUDGET_WARNING_PCT = 80.0
+
+    fun evaluateBudgetAlerts(budgetStatuses: List<BudgetStatusItem>): BudgetAlertSummary? {
+        val flagged = budgetStatuses
+            .filter { item ->
+                item.budget.limitAmount > 0.0 && (
+                    item.overBudget ||
+                        item.nearThreshold ||
+                        item.usagePct >= DEFAULT_BUDGET_WARNING_PCT
+                    )
+            }
+            .map { item ->
+                BudgetAlertItem(
+                    status = item,
+                    triggeredByCustomThreshold = !item.overBudget &&
+                        item.nearThreshold &&
+                        item.usagePct < DEFAULT_BUDGET_WARNING_PCT
+                )
+            }
+            .sortedWith(
+                compareByDescending<BudgetAlertItem> { it.status.overBudget }
+                    .thenByDescending { it.status.usagePct }
+                    .thenBy { it.status.budget.category.lowercase() }
+            )
+
+        if (flagged.isEmpty()) return null
+
+        val fingerprint = flagged.joinToString("|") { alert ->
+            val key = alert.status.budget.id.ifBlank { alert.status.budget.category.lowercase() }
+            val state = if (alert.status.overBudget) "OVER" else "NEAR"
+            "$key:$state"
+        }
+
+        return BudgetAlertSummary(
+            items = flagged,
+            hasOverBudget = flagged.any { it.status.overBudget },
+            topItem = flagged.first(),
+            fingerprint = fingerprint
+        )
+    }
+
+    fun summarizeSavingsGoals(goalProjections: List<GoalProjectionItem>): SavingsGoalsDashboardSummary? {
+        if (goalProjections.isEmpty()) return null
+
+        val totalTarget = goalProjections.sumOf { it.goal.targetAmount.coerceAtLeast(0.0) }
+        val totalSaved = goalProjections.sumOf { it.goal.currentAmount.coerceAtLeast(0.0) }
+        val totalRemaining = goalProjections.sumOf { it.remainingAmount.coerceAtLeast(0.0) }
+        val aggregateProgressPct = if (totalTarget > 0.0) {
+            ((totalSaved / totalTarget) * 100.0).coerceIn(0.0, 100.0)
+        } else {
+            0.0
+        }
+        val completedCount = goalProjections.count { it.remainingAmount <= 0.0 && it.goal.targetAmount > 0.0 }
+
+        val incomplete = goalProjections.filter { it.remainingAmount > 0.0 }
+        val featuredGoal = if (incomplete.isNotEmpty()) {
+            incomplete.sortedWith(
+                compareByDescending<GoalProjectionItem> { it.goal.emergencyFund }
+                    .thenByDescending { it.progressPct }
+                    .thenBy { it.goal.targetDateMillis }
+                    .thenBy { it.goal.title.lowercase() }
+            ).first()
+        } else {
+            goalProjections.sortedWith(
+                compareByDescending<GoalProjectionItem> { it.goal.emergencyFund }
+                    .thenByDescending { it.progressPct }
+                    .thenBy { it.goal.title.lowercase() }
+            ).first()
+        }
+
+        return SavingsGoalsDashboardSummary(
+            totalSaved = totalSaved,
+            totalTarget = totalTarget,
+            totalRemaining = totalRemaining,
+            aggregateProgressPct = aggregateProgressPct,
+            goalCount = goalProjections.size,
+            completedCount = completedCount,
+            featuredGoal = featuredGoal
+        )
     }
 }

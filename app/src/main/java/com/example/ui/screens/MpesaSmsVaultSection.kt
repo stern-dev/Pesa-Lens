@@ -183,7 +183,7 @@ fun MpesaSmsVaultSection(
                     )
                 }
                 StatusBadge(
-                    text = "0 INTERNET • SQLite",
+                    text = "Local SQLite Only",
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                 )
@@ -191,7 +191,7 @@ fun MpesaSmsVaultSection(
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Scans content://sms/inbox strictly for sender MPESA, extracts receipts/fees/balances via on-device regex, and indexes transactions in Room SQLite with zero network permissions.",
+                text = "Scans content://sms/inbox strictly for sender MPESA, extracts receipts/fees/balances on-device, and indexes transactions in local Room SQLite without uploading your SMS messages.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -659,7 +659,7 @@ fun MpesaSmsVaultSection(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     StatusBadge(
-                        text = "Strictly Offline • Sender MPESA Only",
+                        text = "Local SQLite Vault • Sender MPESA Only",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )

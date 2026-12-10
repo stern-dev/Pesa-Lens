@@ -26,8 +26,15 @@ import com.example.data.repository.LocalMpesaSmsRepository
 import com.example.data.repository.PesaLensRepository
 import com.example.data.repository.SmsInboxScanSummary
 import com.example.domain.ai.AiExplanationState
+import com.example.domain.ai.AnonymizedFinancialContextBuilder
+import com.example.domain.ai.ChatMessage
+import com.example.domain.ai.ChatPersona
+import com.example.domain.ai.ChatStreamEvent
+import com.example.domain.ai.ChatbotUiState
 import com.example.domain.ai.GeminiExplanationService
 import com.example.domain.engine.CommandCenterSummary
+import com.example.domain.engine.CompoundProjectionEngine
+import com.example.domain.engine.CompoundProjectionResult
 import com.example.domain.engine.DashboardPeriod
 import com.example.domain.engine.DebtAndForecastEngine
 import com.example.domain.engine.DebtStrategyComparison
@@ -158,6 +165,9 @@ class PesaLensViewModel(
     private val _lastSmsScanSummary = MutableStateFlow<SmsInboxScanSummary?>(null)
     val lastSmsScanSummary: StateFlow<SmsInboxScanSummary?> = _lastSmsScanSummary.asStateFlow()
 
+    private val _chatUiState = MutableStateFlow(ChatbotUiState())
+    val chatUiState: StateFlow<ChatbotUiState> = _chatUiState.asStateFlow()
+
     val smsVaultRecords: StateFlow<List<MpesaSmsEntity>> = smsRepository.allSmsRecords
         .stateIn(
             scope = viewModelScope,
@@ -167,6 +177,8 @@ class PesaLensViewModel(
 
     private var decisionAiJob: Job? = null
     private var insightsAiJob: Job? = null
+    private var chatJob: Job? = null
+    private var lastSubmittedPrompt: String? = null
 
     init {
         viewModelScope.launch {
@@ -652,6 +664,18 @@ class PesaLensViewModel(
         }
     }
 
+    fun toggleObligationReminder(obligationId: String, enabled: Boolean) {
+        runMutation(if (enabled) "Automated reminder enabled" else "Automated reminder paused") {
+            repository.toggleObligationReminder(obligationId, enabled)
+        }
+    }
+
+    fun markObligationCalendarAdded(obligationId: String) {
+        viewModelScope.launch {
+            repository.markObligationCalendarAdded(obligationId)
+        }
+    }
+
     fun settleObligation(
         obligation: UpcomingObligation,
         accountId: String,
@@ -673,7 +697,7 @@ class PesaLensViewModel(
             res.onSuccess { nextDue ->
                 _snackbarMessage.value = if (nextDue != null) {
                     val nextDateStr = LocaleFormatter.formatDate(nextDue, datePattern, timezoneId)
-                    "Paid '${obligation.title}' & advanced next due date to $nextDateStr"
+                    "Paid '${obligation.title}' & rolled over to $nextDateStr"
                 } else {
                     "Paid '${obligation.title}' & updated account balance"
                 }
@@ -730,6 +754,31 @@ class PesaLensViewModel(
                 _snackbarMessage.value = "Exported ${transactions.size} transaction(s) to CSV"
             }.onFailure { err ->
                 _snackbarMessage.value = err.localizedMessage ?: "CSV export failed"
+            }
+        }
+    }
+
+    fun exportCompoundScheduleCsv(
+        contentResolver: ContentResolver,
+        uri: Uri,
+        result: CompoundProjectionResult,
+        currencyCode: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    val csv = CompoundProjectionEngine.buildScheduleCsv(result, currencyCode)
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("Unable to open selected file for writing.")
+                }
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                _snackbarMessage.value = "Exported ${result.totalMonths}-month savings projection to CSV"
+            }.onFailure { err ->
+                _snackbarMessage.value = err.localizedMessage ?: "Projection CSV export failed"
             }
         }
     }
@@ -1035,6 +1084,145 @@ class PesaLensViewModel(
         insightsAiJob = viewModelScope.launch {
             aiService.streamHealthAndInsightsSummary(health, insights).collect { state ->
                 _insightsAiState.value = state
+            }
+        }
+    }
+
+    fun selectChatPersona(persona: ChatPersona) {
+        _chatUiState.update { it.copy(activePersona = persona, errorBanner = null) }
+    }
+
+    fun toggleChatFinancialSummary(enabled: Boolean) {
+        _chatUiState.update { it.copy(includeFinancialSummary = enabled) }
+    }
+
+    fun clearChatHistory() {
+        chatJob?.cancel()
+        lastSubmittedPrompt = null
+        _chatUiState.update {
+            it.copy(
+                messages = emptyList(),
+                isSending = false,
+                errorBanner = null,
+                lastModelUsed = null
+            )
+        }
+    }
+
+    fun retryLastChatMessage() {
+        val prompt = lastSubmittedPrompt ?: return
+        val currentMessages = _chatUiState.value.messages
+        val cleaned = if (currentMessages.lastOrNull()?.isUser == false && currentMessages.lastOrNull()?.isError == true) {
+            currentMessages.dropLast(1)
+        } else {
+            currentMessages
+        }
+        val historyWithoutDup = if (cleaned.lastOrNull()?.isUser == true && cleaned.lastOrNull()?.text == prompt) {
+            cleaned.dropLast(1)
+        } else {
+            cleaned
+        }
+        _chatUiState.update { it.copy(messages = historyWithoutDup, errorBanner = null) }
+        sendChatMessage(prompt)
+    }
+
+    fun sendChatMessage(rawPrompt: String) {
+        val prompt = rawPrompt.trim()
+        if (prompt.isBlank() || _chatUiState.value.isSending) return
+
+        lastSubmittedPrompt = prompt
+        val currentState = _chatUiState.value
+        val historyBeforeTurn = currentState.messages
+        val userMsg = ChatMessage(isUser = true, text = prompt)
+        val placeholderId = java.util.UUID.randomUUID().toString()
+        val assistantPlaceholder = ChatMessage(
+            id = placeholderId,
+            isUser = false,
+            text = "",
+            modelBadge = currentState.activePersona.badgeLabel,
+            isStreaming = true
+        )
+
+        _chatUiState.update {
+            it.copy(
+                messages = historyBeforeTurn + userMsg + assistantPlaceholder,
+                isSending = true,
+                errorBanner = null
+            )
+        }
+
+        val readyState = uiState.value as? PesaLensUiState.Ready
+        val contextSummary = if (currentState.includeFinancialSummary && readyState != null) {
+            AnonymizedFinancialContextBuilder.build(readyState)
+        } else {
+            null
+        }
+
+        chatJob?.cancel()
+        chatJob = viewModelScope.launch {
+            aiService.streamChatReply(
+                history = historyBeforeTurn,
+                userMessage = prompt,
+                persona = currentState.activePersona,
+                anonymizedContextSummary = contextSummary
+            ).collect { event ->
+                when (event) {
+                    is ChatStreamEvent.Loading -> Unit
+                    is ChatStreamEvent.Streaming -> {
+                        val badge = if (event.modelId == GeminiExplanationService.MODEL_FLASH_LITE) {
+                            "Flash-Lite • Free"
+                        } else {
+                            "Hydrogen • Free"
+                        }
+                        _chatUiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == placeholderId) {
+                                        m.copy(text = event.text, modelBadge = badge, isStreaming = true)
+                                    } else m
+                                },
+                                lastModelUsed = event.modelId
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.Success -> {
+                        val badge = if (event.modelId == GeminiExplanationService.MODEL_FLASH_LITE) {
+                            "Flash-Lite • Free"
+                        } else {
+                            "Hydrogen • Free"
+                        }
+                        _chatUiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == placeholderId) {
+                                        m.copy(text = event.text, modelBadge = badge, isStreaming = false, isError = false)
+                                    } else m
+                                },
+                                isSending = false,
+                                errorBanner = null,
+                                lastModelUsed = event.modelId
+                            )
+                        }
+                    }
+                    is ChatStreamEvent.Error -> {
+                        _chatUiState.update { state ->
+                            state.copy(
+                                messages = state.messages.map { m ->
+                                    if (m.id == placeholderId) {
+                                        m.copy(
+                                            text = event.message,
+                                            modelBadge = "Error",
+                                            isStreaming = false,
+                                            isError = true
+                                        )
+                                    } else m
+                                },
+                                isSending = false,
+                                errorBanner = event.message
+                            )
+                        }
+                    }
+                }
             }
         }
     }

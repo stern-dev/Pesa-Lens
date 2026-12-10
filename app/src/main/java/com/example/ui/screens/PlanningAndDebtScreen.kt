@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +32,8 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BudgetPeriod
@@ -44,15 +50,23 @@ import com.example.data.model.DebtAccount
 import com.example.data.model.DebtStatus
 import com.example.data.model.SavingsGoal
 import com.example.data.model.UpcomingObligation
+import com.example.domain.engine.CompoundProjectionEngine
+import com.example.domain.engine.CompoundProjectionInput
+import com.example.domain.engine.CompoundProjectionResult
 import com.example.domain.engine.DebtAndForecastEngine
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.engine.RecurringBillFilter
+import com.example.domain.engine.RecurringBillPreset
+import com.example.domain.reminders.BillReminderScheduler
 import com.example.ui.PesaLensUiState
+import com.example.ui.components.CompoundScheduleGranularity
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassChromeDivider
 import com.example.ui.components.MoneyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.compoundCalculatorSectionItems
 import com.example.ui.theme.PesaLensThemeTokens
 
 private data class PendingPlanningDelete(
@@ -65,31 +79,59 @@ private data class PendingPlanningDelete(
 @Composable
 fun PlanningAndDebtScreen(
     state: PesaLensUiState.Ready,
+    initialSubTab: Int = 0,
+    onConsumeInitialSubTab: () -> Unit = {},
     onSaveBudget: (BudgetPlan, String?) -> Unit,
     onAddGoal: (SavingsGoal) -> Unit,
     onUpdateGoal: (SavingsGoal) -> Unit,
     onContributeGoal: (SavingsGoal, Double, String, String?) -> Unit,
+    onExportCompoundScheduleCsv: (Uri, CompoundProjectionResult) -> Unit,
     onAddObligation: (UpcomingObligation) -> Unit,
     onUpdateObligation: (UpcomingObligation) -> Unit,
     onSettleObligation: (UpcomingObligation, String, Double) -> Unit,
     onToggleObligationPaid: (String, Boolean) -> Unit,
+    onToggleObligationReminder: (String, Boolean) -> Unit,
+    onMarkObligationCalendarAdded: (String) -> Unit,
+    onShowMessage: (String) -> Unit,
     onAddDebt: (DebtAccount) -> Unit,
     onUpdateDebt: (DebtAccount) -> Unit,
     onRecordDebtPayment: (DebtAccount, Double, String) -> Unit,
     onDeleteRecord: (String, String, String) -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val context = LocalContext.current
+    var selectedTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 3)) }
+    LaunchedEffect(initialSubTab) {
+        if (initialSubTab in 0..3) {
+            selectedTab = initialSubTab
+            onConsumeInitialSubTab()
+        }
+    }
     val tabs = listOf("Budgets", "Goals", "Bills", "Debts")
     val cur = state.locale.currencyCode
     val accountNames = remember(state.accounts) { state.accounts.associate { it.id to it.name } }
+    val (hasNotificationPermission, requestNotificationPermission) = rememberNotificationPermissionState()
 
     var showBudgetEditor by remember { mutableStateOf(false) }
     var editingBudget by remember { mutableStateOf<BudgetPlan?>(null) }
     var showGoalEditor by remember { mutableStateOf(false) }
     var editingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
+    var prefillGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var contributingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
+    var compoundInput by remember { mutableStateOf(CompoundProjectionInput()) }
+    val compoundResult by remember { derivedStateOf { CompoundProjectionEngine.calculate(compoundInput) } }
+    var compoundGranularity by remember { mutableStateOf(CompoundScheduleGranularity.MONTHLY) }
+    var showAllCompoundMonths by remember { mutableStateOf(false) }
+    val compoundCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        if (uri != null) {
+            onExportCompoundScheduleCsv(uri, compoundResult)
+        }
+    }
     var showObligationEditor by remember { mutableStateOf(false) }
     var editingObligation by remember { mutableStateOf<UpcomingObligation?>(null) }
+    var selectedBillPreset by remember { mutableStateOf<RecurringBillPreset?>(null) }
+    var selectedBillFilter by remember { mutableStateOf(RecurringBillFilter.ALL) }
     var settlingObligation by remember { mutableStateOf<UpcomingObligation?>(null) }
     var showDebtEditor by remember { mutableStateOf(false) }
     var editingDebt by remember { mutableStateOf<DebtAccount?>(null) }
@@ -108,6 +150,8 @@ fun PlanningAndDebtScreen(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
                     text = { Text(label, maxLines = 1) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("planning_tab_$idx")
                 )
             }
@@ -257,6 +301,7 @@ fun PlanningAndDebtScreen(
                                 Button(
                                     onClick = {
                                         editingGoal = null
+                                        prefillGoal = null
                                         showGoalEditor = true
                                     },
                                     modifier = Modifier.testTag("add_goal_button")
@@ -331,93 +376,92 @@ fun PlanningAndDebtScreen(
                             }
                         }
                     }
+
+                    compoundCalculatorSectionItems(
+                        input = compoundInput,
+                        result = compoundResult,
+                        granularity = compoundGranularity,
+                        showAllMonths = showAllCompoundMonths,
+                        currencyCode = cur,
+                        localeTag = state.locale.resolvedLocaleTag,
+                        onUpdateInput = { updated -> compoundInput = updated },
+                        onSelectGranularity = { compoundGranularity = it },
+                        onToggleShowAllMonths = { showAllCompoundMonths = !showAllCompoundMonths },
+                        onCreateGoalFromProjection = { projection ->
+                            editingGoal = null
+                            prefillGoal = CompoundProjectionEngine.buildGoalDraft(
+                                result = projection,
+                                timezoneId = state.locale.timezoneId
+                            )
+                            showGoalEditor = true
+                        },
+                        onExportCsv = {
+                            compoundCsvLauncher.launch("pesalens-savings-projection.csv")
+                        }
+                    )
                 }
 
                 2 -> {
-                    item {
-                        SectionHeader(
-                            title = "Upcoming Obligations",
-                            subtitle = "Rent, school fees, utilities, insurance & recurring bills",
-                            trailing = {
-                                Button(
-                                    onClick = {
-                                        editingObligation = null
-                                        showObligationEditor = true
-                                    },
-                                    modifier = Modifier.testTag("add_obligation_button")
-                                ) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Bill")
-                                }
+                    recurringBillsSectionItems(
+                        state = state,
+                        accountNames = accountNames,
+                        selectedFilter = selectedBillFilter,
+                        hasNotificationPermission = hasNotificationPermission,
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        onSelectFilter = { selectedBillFilter = it },
+                        onOpenNewBill = { preset ->
+                            editingObligation = null
+                            selectedBillPreset = preset
+                            showObligationEditor = true
+                        },
+                        onEditBill = { ob ->
+                            selectedBillPreset = null
+                            editingObligation = ob
+                            showObligationEditor = true
+                        },
+                        onSettleBill = { ob -> settlingObligation = ob },
+                        onTogglePaid = onToggleObligationPaid,
+                        onToggleReminder = { id, enable ->
+                            onToggleObligationReminder(id, enable)
+                            if (enable && !hasNotificationPermission) {
+                                requestNotificationPermission()
                             }
-                        )
-                    }
-                    items(state.obligations, key = { it.id }) { ob ->
-                        val linkedAcc = accountNames[ob.accountId]
-                        EditorialCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(ob.title, style = MaterialTheme.typography.titleSmall)
-                                    Text(
-                                        "${ob.resolvedType.label} • Due ${LocaleFormatter.formatDate(ob.dueDateMillis, state.locale.dateFormatPattern, state.locale.timezoneId)} • ${ob.resolvedFrequency.label}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (!linkedAcc.isNullOrBlank()) {
-                                        Text(
-                                            "Linked account: $linkedAcc",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                MoneyAmountText(formatted = LocaleFormatter.formatMoney(ob.amount, cur))
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                StatusBadge(
-                                    text = if (ob.paid) "Paid" else "Upcoming",
-                                    containerColor = if (ob.paid) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = if (ob.paid) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
+                        },
+                        onAddToCalendar = { ob ->
+                            handleCalendarLaunch(
+                                context = context,
+                                obligation = ob,
+                                currencyCode = cur,
+                                timezoneId = state.locale.timezoneId,
+                                onMarkedAdded = onMarkObligationCalendarAdded,
+                                onMessage = onShowMessage
+                            )
+                        },
+                        onSendTestReminder = { ob ->
+                            if (!hasNotificationPermission) {
+                                requestNotificationPermission()
+                                onShowMessage("Allow notifications to preview local bill alerts.")
+                            } else {
+                                val posted = BillReminderScheduler.postNotificationNow(
+                                    context = context,
+                                    obligation = ob,
+                                    currencyCode = cur,
+                                    datePattern = state.locale.dateFormatPattern,
+                                    timezoneId = state.locale.timezoneId
                                 )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (!ob.paid) {
-                                        TextButton(onClick = { settlingObligation = ob }) {
-                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Pay & Sync")
-                                        }
+                                onShowMessage(
+                                    if (posted) {
+                                        "Sent local reminder preview for '${ob.title}'"
                                     } else {
-                                        TextButton(onClick = { onToggleObligationPaid(ob.id, false) }) {
-                                            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Reopen")
-                                        }
+                                        "Unable to display notification—check device notification settings."
                                     }
-                                    IconButton(onClick = {
-                                        editingObligation = ob
-                                        showObligationEditor = true
-                                    }) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "Edit obligation", modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = {
-                                        pendingDelete = PendingPlanningDelete("obligations", ob.id, "Obligation", ob.title)
-                                    }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete obligation", modifier = Modifier.size(18.dp))
-                                    }
-                                }
+                                )
                             }
+                        },
+                        onDeleteBill = { ob ->
+                            pendingDelete = PendingPlanningDelete("obligations", ob.id, "Recurring Bill", ob.title)
                         }
-                    }
+                    )
                 }
 
                 3 -> {
@@ -572,10 +616,15 @@ fun PlanningAndDebtScreen(
     if (showGoalEditor) {
         GoalEditorDialog(
             existing = editingGoal,
+            prefillGoal = prefillGoal,
             currencyCode = cur,
             datePattern = state.locale.dateFormatPattern,
             timezoneId = state.locale.timezoneId,
-            onDismiss = { showGoalEditor = false; editingGoal = null },
+            onDismiss = {
+                showGoalEditor = false
+                editingGoal = null
+                prefillGoal = null
+            },
             onSave = { goal ->
                 if (editingGoal == null) onAddGoal(goal) else onUpdateGoal(goal)
             }
@@ -595,13 +644,29 @@ fun PlanningAndDebtScreen(
     if (showObligationEditor) {
         ObligationEditorDialog(
             existing = editingObligation,
+            preset = selectedBillPreset,
             accounts = state.accounts,
             currencyCode = cur,
             datePattern = state.locale.dateFormatPattern,
             timezoneId = state.locale.timezoneId,
-            onDismiss = { showObligationEditor = false; editingObligation = null },
+            onDismiss = {
+                showObligationEditor = false
+                editingObligation = null
+                selectedBillPreset = null
+            },
             onSave = { ob ->
                 if (editingObligation == null) onAddObligation(ob) else onUpdateObligation(ob)
+            },
+            onSaveAndAddToCalendar = { ob ->
+                if (editingObligation == null) onAddObligation(ob) else onUpdateObligation(ob)
+                handleCalendarLaunch(
+                    context = context,
+                    obligation = ob,
+                    currencyCode = cur,
+                    timezoneId = state.locale.timezoneId,
+                    onMarkedAdded = onMarkObligationCalendarAdded,
+                    onMessage = onShowMessage
+                )
             }
         )
     }

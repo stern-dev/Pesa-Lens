@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -195,11 +196,14 @@ fun PesaLensTheme(
     val colorScheme = if (darkTheme) NightObsidianColorScheme else KenyanObsidianColorScheme
     val glassTokens = if (darkTheme) NightObsidianGlassTokens else KenyanObsidianGlassTokens
 
-    CompositionLocalProvider(LocalPesaLensGlass provides glassTokens) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = PesaLensTypography,
-            shapes = PesaLensShapes,
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = PesaLensTypography,
+        shapes = PesaLensShapes
+    ) {
+        CompositionLocalProvider(
+            LocalPesaLensGlass provides glassTokens,
+            LocalContentColor provides colorScheme.onBackground,
             content = content
         )
     }

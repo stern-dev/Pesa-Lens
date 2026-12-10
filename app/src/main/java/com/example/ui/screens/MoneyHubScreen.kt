@@ -190,6 +190,8 @@ fun MoneyHubScreen(
                     selected = selectedTab == idx,
                     onClick = { selectedTab = idx },
                     text = { Text(label, maxLines = 1) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("money_hub_tab_$idx")
                 )
             }

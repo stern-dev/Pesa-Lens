@@ -26,12 +26,14 @@ import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -43,6 +45,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -71,9 +74,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
+import com.example.core.configureAppCheck
 import com.example.data.repository.LocalMpesaSmsRepository
 import com.example.data.repository.PesaLensRepository
 import com.example.domain.ai.GeminiExplanationService
+import com.example.domain.reminders.BillReminderConstants
+import com.example.domain.reminders.BillReminderScheduler
 import com.example.ui.PesaLensUiState
 import com.example.ui.PesaLensViewModel
 import com.example.ui.components.AmbientGlassBackdrop
@@ -82,6 +88,7 @@ import com.example.ui.components.GlassChromeDivider
 import com.example.ui.components.KenyanFlagRibbon
 import com.example.ui.screens.AddTransactionDialog
 import com.example.ui.screens.DecisionRoomScreen
+import com.example.ui.screens.GeminiChatSheet
 import com.example.ui.screens.InsightsAndHealthScreen
 import com.example.ui.screens.MoneyHubScreen
 import com.example.ui.screens.PlanningAndDebtScreen
@@ -95,22 +102,29 @@ import kotlinx.coroutines.flow.asStateFlow
 class MainActivity : ComponentActivity() {
     private val _sharedSmsFlow = MutableStateFlow<String?>(null)
     private val sharedSmsFlow = _sharedSmsFlow.asStateFlow()
+    private val _openBillsTabFlow = MutableStateFlow(false)
+    private val openBillsTabFlow = _openBillsTabFlow.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
+        BillReminderScheduler.ensureNotificationChannel(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        captureSharedSmsIntent(intent)
+        captureIncomingIntents(intent)
 
         setContent {
             val sharedSms by sharedSmsFlow.collectAsStateWithLifecycle()
+            val openBillsTab by openBillsTabFlow.collectAsStateWithLifecycle()
             PesaLensTheme {
                 AmbientGlassBackdrop(modifier = Modifier.fillMaxSize()) {
                     AppNavigation(
                         sharedSmsText = sharedSms,
-                        onConsumeSharedSms = { _sharedSmsFlow.value = null }
+                        onConsumeSharedSms = { _sharedSmsFlow.value = null },
+                        openBillsTab = openBillsTab,
+                        onConsumeOpenBillsTab = { _openBillsTabFlow.value = false }
                     )
                 }
             }
@@ -120,15 +134,18 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        captureSharedSmsIntent(intent)
+        captureIncomingIntents(intent)
     }
 
-    private fun captureSharedSmsIntent(intent: Intent?) {
+    private fun captureIncomingIntents(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             if (!sharedText.isNullOrBlank()) {
                 _sharedSmsFlow.value = sharedText
             }
+        }
+        if (intent?.getBooleanExtra(BillReminderConstants.EXTRA_OPEN_BILLS_TAB, false) == true) {
+            _openBillsTabFlow.value = true
         }
     }
 }
@@ -149,7 +166,9 @@ private enum class PesaLensTab(
 @Composable
 fun AppNavigation(
     sharedSmsText: String? = null,
-    onConsumeSharedSms: () -> Unit = {}
+    onConsumeSharedSms: () -> Unit = {},
+    openBillsTab: Boolean = false,
+    onConsumeOpenBillsTab: () -> Unit = {}
 ) {
     val viewModel: PesaLensViewModel = viewModel(
         factory = viewModelFactory {
@@ -171,7 +190,9 @@ fun AppNavigation(
     PesaLensWorkspace(
         viewModel = viewModel,
         sharedSmsText = sharedSmsText,
-        onConsumeSharedSms = onConsumeSharedSms
+        onConsumeSharedSms = onConsumeSharedSms,
+        openBillsTab = openBillsTab,
+        onConsumeOpenBillsTab = onConsumeOpenBillsTab
     )
 }
 
@@ -180,7 +201,9 @@ fun AppNavigation(
 private fun PesaLensWorkspace(
     viewModel: PesaLensViewModel,
     sharedSmsText: String?,
-    onConsumeSharedSms: () -> Unit
+    onConsumeSharedSms: () -> Unit,
+    openBillsTab: Boolean,
+    onConsumeOpenBillsTab: () -> Unit
 ) {
     val context = LocalContext.current
 
@@ -196,17 +219,40 @@ private fun PesaLensWorkspace(
     val lastImportSummary by viewModel.lastImportSummary.collectAsStateWithLifecycle()
     val smsVaultRecords by viewModel.smsVaultRecords.collectAsStateWithLifecycle()
     val lastSmsScanSummary by viewModel.lastSmsScanSummary.collectAsStateWithLifecycle()
+    val chatUiState by viewModel.chatUiState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(PesaLensTab.PULSE) }
     var moneyHubSubTab by remember { mutableIntStateOf(0) }
+    var planningSubTab by remember { mutableIntStateOf(0) }
+    var dismissedBudgetAlertFingerprint by remember { mutableStateOf<String?>(null) }
     var showAddTxDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showChatSheet by remember { mutableStateOf(false) }
+
+    val readySnapshot = uiState as? PesaLensUiState.Ready
+    LaunchedEffect(readySnapshot?.obligations, readySnapshot?.locale?.timezoneId) {
+        if (readySnapshot != null) {
+            BillReminderScheduler.rescheduleAll(
+                context = context,
+                obligations = readySnapshot.obligations,
+                timezoneId = readySnapshot.locale.timezoneId
+            )
+        }
+    }
 
     LaunchedEffect(sharedSmsText) {
         if (!sharedSmsText.isNullOrBlank()) {
             moneyHubSubTab = 0
             currentTab = PesaLensTab.MONEY_HUB
+        }
+    }
+
+    LaunchedEffect(openBillsTab) {
+        if (openBillsTab) {
+            planningSubTab = 2
+            currentTab = PesaLensTab.PLANNING
+            onConsumeOpenBillsTab()
         }
     }
 
@@ -229,7 +275,32 @@ private fun PesaLensWorkspace(
 
         Scaffold(
             containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            snackbarHost = {
+                SnackbarHost(snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = glass.glassDialog,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        actionColor = MaterialTheme.colorScheme.primary
+                    )
+                }
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { showChatSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = stringResource(R.string.chatbot_fab_label)
+                        )
+                    },
+                    text = { Text(stringResource(R.string.chatbot_fab_label)) },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("gemini_chat_fab")
+                )
+            },
             topBar = {
                 Column {
                     TopAppBar(
@@ -374,6 +445,8 @@ private fun PesaLensWorkspace(
                                 when (currentTab) {
                                     PesaLensTab.PULSE -> PulseScreen(
                                         state = s,
+                                        dismissedBudgetAlertFingerprint = dismissedBudgetAlertFingerprint,
+                                        onDismissBudgetAlert = { fp -> dismissedBudgetAlertFingerprint = fp },
                                         onSelectPeriod = viewModel::selectPeriod,
                                         onQuickAddTransaction = { showAddTxDialog = true },
                                         onOpenImport = {
@@ -381,7 +454,18 @@ private fun PesaLensWorkspace(
                                             currentTab = PesaLensTab.MONEY_HUB
                                         },
                                         onOpenDecisionRoom = { currentTab = PesaLensTab.DECISION_ROOM },
+                                        onOpenBudgets = {
+                                            planningSubTab = 0
+                                            currentTab = PesaLensTab.PLANNING
+                                        },
+                                        onOpenGoals = {
+                                            planningSubTab = 1
+                                            currentTab = PesaLensTab.PLANNING
+                                        },
                                         onOpenInsights = { currentTab = PesaLensTab.INSIGHTS },
+                                        onContributeGoal = { goal, amt, srcId, destId ->
+                                            viewModel.contributeToGoal(goal, amt, srcId, destId, s.locale.currencyCode)
+                                        },
                                         onCompleteOnboarding = viewModel::savePreferences,
                                         onAddAccount = viewModel::addAccount,
                                         onSeedSample = viewModel::seedSampleWorkspace
@@ -478,11 +562,21 @@ private fun PesaLensWorkspace(
 
                                     PesaLensTab.PLANNING -> PlanningAndDebtScreen(
                                         state = s,
+                                        initialSubTab = planningSubTab,
+                                        onConsumeInitialSubTab = { planningSubTab = 0 },
                                         onSaveBudget = viewModel::saveBudget,
                                         onAddGoal = viewModel::addSavingsGoal,
                                         onUpdateGoal = viewModel::updateSavingsGoal,
                                         onContributeGoal = { goal, amt, srcId, destId ->
                                             viewModel.contributeToGoal(goal, amt, srcId, destId, s.locale.currencyCode)
+                                        },
+                                        onExportCompoundScheduleCsv = { uri, result ->
+                                            viewModel.exportCompoundScheduleCsv(
+                                                context.contentResolver,
+                                                uri,
+                                                result,
+                                                s.locale.currencyCode
+                                            )
                                         },
                                         onAddObligation = viewModel::addObligation,
                                         onUpdateObligation = viewModel::updateObligation,
@@ -497,6 +591,9 @@ private fun PesaLensWorkspace(
                                             )
                                         },
                                         onToggleObligationPaid = viewModel::toggleObligationPaid,
+                                        onToggleObligationReminder = viewModel::toggleObligationReminder,
+                                        onMarkObligationCalendarAdded = viewModel::markObligationCalendarAdded,
+                                        onShowMessage = viewModel::showMessage,
                                         onAddDebt = viewModel::addDebt,
                                         onUpdateDebt = viewModel::updateDebt,
                                         onRecordDebtPayment = { debt, amt, accId ->
@@ -551,6 +648,19 @@ private fun PesaLensWorkspace(
                     }
                 }
             }
+        }
+
+        if (showChatSheet) {
+            GeminiChatSheet(
+                chatState = chatUiState,
+                hasWorkspaceData = uiState is PesaLensUiState.Ready,
+                onSelectPersona = viewModel::selectChatPersona,
+                onToggleFinancialSummary = viewModel::toggleChatFinancialSummary,
+                onSendMessage = viewModel::sendChatMessage,
+                onClearChat = viewModel::clearChatHistory,
+                onRetryLast = viewModel::retryLastChatMessage,
+                onDismiss = { showChatSheet = false }
+            )
         }
     }
 }

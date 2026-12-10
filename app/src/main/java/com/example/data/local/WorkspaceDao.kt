@@ -114,6 +114,9 @@ interface WorkspaceDao {
     @Query("SELECT * FROM upcoming_obligations ORDER BY dueDateMillis ASC")
     fun observeObligations(): Flow<List<UpcomingObligationEntity>>
 
+    @Query("SELECT * FROM upcoming_obligations ORDER BY dueDateMillis ASC")
+    suspend fun getObligationsOnce(): List<UpcomingObligationEntity>
+
     @Query("SELECT * FROM upcoming_obligations WHERE id = :id LIMIT 1")
     suspend fun getObligation(id: String): UpcomingObligationEntity?
 

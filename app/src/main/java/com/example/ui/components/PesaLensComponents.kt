@@ -25,10 +25,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -236,6 +240,7 @@ fun AmbientGlassBackdrop(
 fun EditorialCard(
     modifier: Modifier = Modifier,
     containerColor: Color = PesaLensThemeTokens.glass.glassSurface,
+    contentColor: Color = Color.Unspecified,
     borderColor: Color = PesaLensThemeTokens.glass.glassRimBorder,
     gradientColors: List<Color>? = null,
     showKenyanRibbon: Boolean = false,
@@ -244,6 +249,14 @@ fun EditorialCard(
 ) {
     val glass = PesaLensThemeTokens.glass
     val shape = MaterialTheme.shapes.medium
+    val resolvedContentColor = contentColor.takeOrElse {
+        if (gradientColors != null && gradientColors.size >= 2) {
+            glass.heroInk
+        } else {
+            MaterialTheme.colorScheme.contentColorFor(containerColor)
+                .takeOrElse { MaterialTheme.colorScheme.onSurface }
+        }
+    }
     val borderBrush = remember(borderColor) {
         Brush.linearGradient(
             colors = listOf(
@@ -297,17 +310,19 @@ fun EditorialCard(
                 height = 3.5.dp
             )
         }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = if (showKenyanRibbon) 18.dp else 16.dp,
-                    bottom = 16.dp
-                ),
-            content = content
-        )
+        CompositionLocalProvider(LocalContentColor provides resolvedContentColor) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (showKenyanRibbon) 18.dp else 16.dp,
+                        bottom = 16.dp
+                    ),
+                content = content
+            )
+        }
     }
 }
 
@@ -560,7 +575,7 @@ private fun LegendDot(color: Color, label: String) {
 @Composable
 fun AiExplanationPanel(
     state: AiExplanationState,
-    title: String = "On-Device Financial Clarity",
+    title: String = "Gemini Financial Clarity",
     modifier: Modifier = Modifier
 ) {
     val glass = PesaLensThemeTokens.glass
@@ -581,7 +596,7 @@ fun AiExplanationPanel(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "On-Device Explanation",
+                        contentDescription = "Gemini AI Explanation",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -594,7 +609,7 @@ fun AiExplanationPanel(
                 }
                 Spacer(Modifier.width(8.dp))
                 StatusBadge(
-                    text = "Local Brief",
+                    text = "Hydrogen • Free",
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                 )
@@ -611,7 +626,7 @@ fun AiExplanationPanel(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "Analyzing calculated figures...",
+                            text = "Streaming free-tier Gemini analysis...",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

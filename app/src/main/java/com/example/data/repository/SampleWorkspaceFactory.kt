@@ -403,6 +403,11 @@ object SampleWorkspaceFactory {
                 essential = true,
                 paid = false,
                 accountId = accKcbId,
+                payeeReference = "Paybill 400200 • Acc Apt-4B",
+                reminderEnabled = true,
+                reminderDaysBefore = 3,
+                reminderHour = 9,
+                autoAdvanceOnPay = true,
                 sampleRecord = true
             ),
             UpcomingObligation(
@@ -414,6 +419,11 @@ object SampleWorkspaceFactory {
                 essential = true,
                 paid = false,
                 accountId = accMpesaId,
+                payeeReference = "Paybill 150501 • Fibre",
+                reminderEnabled = true,
+                reminderDaysBefore = 1,
+                reminderHour = 9,
+                autoAdvanceOnPay = true,
                 sampleRecord = true
             ),
             UpcomingObligation(
@@ -425,6 +435,11 @@ object SampleWorkspaceFactory {
                 essential = true,
                 paid = false,
                 accountId = accMpesaId,
+                payeeReference = "Paybill 222222 • eCitizen",
+                reminderEnabled = true,
+                reminderDaysBefore = 3,
+                reminderHour = 9,
+                autoAdvanceOnPay = true,
                 sampleRecord = true
             )
         )

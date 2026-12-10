@@ -53,7 +53,7 @@ class OfflineSmsVaultAndDatabaseTest {
 
     @Test
     @Suppress("DEPRECATION")
-    fun manifestDeclaresReadSmsAndOmitsInternetPermission() {
+    fun manifestDeclaresReadSmsAndNetworkPermissionsForGeminiChat() {
         val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             context.packageManager.getPackageInfo(
                 context.packageName,
@@ -64,8 +64,8 @@ class OfflineSmsVaultAndDatabaseTest {
         }
         val permissions = pkgInfo.requestedPermissions?.toList().orEmpty()
         assertTrue("Expected READ_SMS permission in manifest", permissions.contains(Manifest.permission.READ_SMS))
-        assertFalse("INTERNET permission must not be present", permissions.contains(Manifest.permission.INTERNET))
-        assertFalse("ACCESS_NETWORK_STATE must not be present", permissions.contains(Manifest.permission.ACCESS_NETWORK_STATE))
+        assertTrue("Expected INTERNET permission for Firebase AI Logic chat", permissions.contains(Manifest.permission.INTERNET))
+        assertTrue("Expected ACCESS_NETWORK_STATE permission for Firebase AI Logic", permissions.contains(Manifest.permission.ACCESS_NETWORK_STATE))
     }
 
     @Test

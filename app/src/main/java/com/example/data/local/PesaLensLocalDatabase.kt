@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -20,7 +22,7 @@ import androidx.room.RoomDatabase
         SavedSimulationEntity::class,
         ForecastSnapshotEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class PesaLensLocalDatabase : RoomDatabase() {
@@ -28,6 +30,18 @@ abstract class PesaLensLocalDatabase : RoomDatabase() {
     abstract fun workspaceDao(): WorkspaceDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN payeeReference TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN reminderEnabled INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN reminderDaysBefore INTEGER NOT NULL DEFAULT 3")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN reminderHour INTEGER NOT NULL DEFAULT 9")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN autoAdvanceOnPay INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN calendarAddedAtMillis INTEGER")
+                db.execSQL("ALTER TABLE upcoming_obligations ADD COLUMN lastNotifiedDueMillis INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: PesaLensLocalDatabase? = null
 
@@ -37,7 +51,10 @@ abstract class PesaLensLocalDatabase : RoomDatabase() {
                     context.applicationContext,
                     PesaLensLocalDatabase::class.java,
                     "pesalens_offline.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

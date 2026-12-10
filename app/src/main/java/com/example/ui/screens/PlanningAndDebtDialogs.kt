@@ -6,15 +6,19 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,6 +41,7 @@ import com.example.data.model.SavingsGoal
 import com.example.data.model.UpcomingObligation
 import com.example.domain.engine.DebtAndForecastEngine
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.engine.RecurringBillPreset
 import com.example.ui.components.AuditHistorySection
 import com.example.ui.components.CurrencyLocaleSelectorRow
 import com.example.ui.components.GlassAccountSelector
@@ -183,20 +188,22 @@ fun BudgetEditorDialog(
 @Composable
 fun GoalEditorDialog(
     existing: SavingsGoal?,
+    prefillGoal: SavingsGoal? = null,
     currencyCode: String,
     datePattern: String,
     timezoneId: String,
     onDismiss: () -> Unit,
     onSave: (SavingsGoal) -> Unit
 ) {
-    val defaultTargetMillis = existing?.targetDateMillis ?: (System.currentTimeMillis() + 180L * 86_400_000L)
-    var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
-    var target by remember(existing) { mutableStateOf(existing?.targetAmount?.toInt()?.toString().orEmpty()) }
-    var current by remember(existing) { mutableStateOf((existing?.currentAmount ?: 0.0).toInt().toString()) }
-    var planned by remember(existing) { mutableStateOf((existing?.plannedContribution ?: 5000.0).toInt().toString()) }
-    var freq by remember(existing) { mutableStateOf(existing?.resolvedFrequency ?: ContributionFrequency.MONTHLY) }
-    var goalType by remember(existing) { mutableStateOf(existing?.resolvedType ?: GoalType.EMERGENCY_FUND) }
-    var targetDateText by remember(existing) {
+    val seed = existing ?: prefillGoal
+    val defaultTargetMillis = seed?.targetDateMillis ?: (System.currentTimeMillis() + 180L * 86_400_000L)
+    var title by remember(existing, prefillGoal) { mutableStateOf(seed?.title.orEmpty()) }
+    var target by remember(existing, prefillGoal) { mutableStateOf(seed?.targetAmount?.takeIf { it > 0.0 }?.toLong()?.toString().orEmpty()) }
+    var current by remember(existing, prefillGoal) { mutableStateOf((seed?.currentAmount ?: 0.0).toLong().toString()) }
+    var planned by remember(existing, prefillGoal) { mutableStateOf((seed?.plannedContribution ?: 5000.0).toLong().toString()) }
+    var freq by remember(existing, prefillGoal) { mutableStateOf(seed?.resolvedFrequency ?: ContributionFrequency.MONTHLY) }
+    var goalType by remember(existing, prefillGoal) { mutableStateOf(seed?.resolvedType ?: GoalType.EMERGENCY_FUND) }
+    var targetDateText by remember(existing, prefillGoal) {
         mutableStateOf(LocaleFormatter.formatDate(defaultTargetMillis, datePattern, timezoneId))
     }
     var attempted by remember { mutableStateOf(false) }
@@ -290,11 +297,14 @@ fun GoalEditorDialog(
     )
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun ContributeGoalDialog(
     goal: SavingsGoal,
     accounts: List<FinancialAccount>,
     currencyCode: String,
+    availableGoals: List<SavingsGoal> = emptyList(),
+    onSelectGoal: ((SavingsGoal) -> Unit)? = null,
     onDismiss: () -> Unit,
     onContribute: (SavingsGoal, Double, String, String?) -> Unit
 ) {
@@ -317,6 +327,25 @@ fun ContributeGoalDialog(
         title = { Text("Top Up ${goal.title}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (availableGoals.size > 1 && onSelectGoal != null) {
+                    Text(
+                        text = "Select Goal",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        availableGoals.forEach { candidate ->
+                            GlassFilterChip(
+                                selected = candidate.id == goal.id,
+                                onClick = { onSelectGoal(candidate) },
+                                label = { Text(candidate.title, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
                 GlassTextField(
                     value = amtStr,
                     onValueChange = { amtStr = it },
@@ -371,20 +400,53 @@ fun ContributeGoalDialog(
 @Composable
 fun ObligationEditorDialog(
     existing: UpcomingObligation?,
+    preset: RecurringBillPreset? = null,
     accounts: List<FinancialAccount>,
     currencyCode: String,
     datePattern: String,
     timezoneId: String,
     onDismiss: () -> Unit,
-    onSave: (UpcomingObligation) -> Unit
+    onSave: (UpcomingObligation) -> Unit,
+    onSaveAndAddToCalendar: ((UpcomingObligation) -> Unit)? = null
 ) {
     val defaultDue = existing?.dueDateMillis ?: (System.currentTimeMillis() + 7L * 86_400_000L)
-    var title by remember(existing) { mutableStateOf(existing?.title.orEmpty()) }
-    var amount by remember(existing) { mutableStateOf(existing?.amount?.toInt()?.toString().orEmpty()) }
-    var type by remember(existing) { mutableStateOf(existing?.resolvedType ?: ObligationType.RENT) }
-    var freq by remember(existing) { mutableStateOf(existing?.resolvedFrequency ?: ObligationFrequency.MONTHLY) }
-    var dueDateText by remember(existing) { mutableStateOf(LocaleFormatter.formatDate(defaultDue, datePattern, timezoneId)) }
-    var essential by remember(existing) { mutableStateOf(existing?.essential ?: true) }
+    var title by remember(existing, preset) {
+        mutableStateOf(existing?.title ?: preset?.title.orEmpty())
+    }
+    var amount by remember(existing, preset) {
+        mutableStateOf(
+            existing?.amount?.toInt()?.toString()
+                ?: preset?.defaultAmount?.toInt()?.toString()
+                ?: ""
+        )
+    }
+    var type by remember(existing, preset) {
+        mutableStateOf(existing?.resolvedType ?: preset?.obligationType ?: ObligationType.RENT)
+    }
+    var freq by remember(existing, preset) {
+        mutableStateOf(existing?.resolvedFrequency ?: preset?.frequency ?: ObligationFrequency.MONTHLY)
+    }
+    var dueDateText by remember(existing, preset) {
+        mutableStateOf(LocaleFormatter.formatDate(defaultDue, datePattern, timezoneId))
+    }
+    var payeeReference by remember(existing, preset) {
+        mutableStateOf(existing?.payeeReference ?: preset?.payeeReference.orEmpty())
+    }
+    var essential by remember(existing, preset) {
+        mutableStateOf(existing?.essential ?: preset?.essential ?: true)
+    }
+    var reminderEnabled by remember(existing, preset) {
+        mutableStateOf(existing?.reminderEnabled ?: true)
+    }
+    var reminderDaysBefore by remember(existing, preset) {
+        mutableIntStateOf(existing?.reminderDaysBefore ?: preset?.reminderDaysBefore ?: 3)
+    }
+    var reminderHour by remember(existing, preset) {
+        mutableIntStateOf(existing?.reminderHour ?: 9)
+    }
+    var autoAdvanceOnPay by remember(existing, preset) {
+        mutableStateOf(existing?.autoAdvanceOnPay ?: true)
+    }
     var accId by remember(existing, accounts) {
         mutableStateOf(existing?.accountId?.ifBlank { null } ?: accounts.firstOrNull()?.id.orEmpty())
     }
@@ -396,18 +458,50 @@ fun ObligationEditorDialog(
     val amtInvalid = attempted && amt <= 0.0
     val dateInvalid = attempted && parsedDue == null
 
+    fun buildModel(calendarStamp: Long? = existing?.calendarAddedAtMillis): UpcomingObligation? {
+        if (title.isBlank() || amt <= 0.0 || parsedDue == null) return null
+        val cycleChanged = existing != null && (existing.dueDateMillis != parsedDue || !reminderEnabled)
+        return (existing ?: UpcomingObligation()).copy(
+            title = title.trim(),
+            obligationType = type.name,
+            amount = amt,
+            dueDateMillis = parsedDue,
+            frequency = freq.name,
+            essential = essential,
+            accountId = accId,
+            payeeReference = payeeReference.trim(),
+            reminderEnabled = reminderEnabled,
+            reminderDaysBefore = reminderDaysBefore,
+            reminderHour = reminderHour,
+            autoAdvanceOnPay = autoAdvanceOnPay,
+            calendarAddedAtMillis = calendarStamp,
+            lastNotifiedDueMillis = if (cycleChanged) null else existing?.lastNotifiedDueMillis
+        )
+    }
+
     GlassAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) "Schedule Obligation" else "Edit ${existing.title}") },
+        title = {
+            Text(
+                when {
+                    existing != null -> "Edit ${existing.title}"
+                    preset != null -> "New ${preset.label} Bill"
+                    else -> "Schedule Recurring Bill"
+                }
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 GlassTextField(
                     value = title,
                     onValueChange = { title = it },
-                    label = { Text("Title (e.g., Rent, School Fees)") },
+                    label = { Text("Bill Title (e.g., Rent, KPLC, Zuku)") },
                     isError = titleInvalid,
                     supportingText = if (titleInvalid) { { Text("Title is required") } } else null,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("bill_title_input")
                 )
                 GlassTextField(
                     value = amount,
@@ -416,7 +510,7 @@ fun ObligationEditorDialog(
                     isError = amtInvalid,
                     supportingText = if (amtInvalid) { { Text("Enter an amount greater than 0") } } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("bill_amount_input")
                 )
                 GlassTextField(
                     value = dueDateText,
@@ -424,7 +518,13 @@ fun ObligationEditorDialog(
                     label = { Text("Due Date ($datePattern)") },
                     isError = dateInvalid,
                     supportingText = if (dateInvalid) { { Text("Use format $datePattern") } } else null,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("bill_due_date_input")
+                )
+                GlassTextField(
+                    value = payeeReference,
+                    onValueChange = { payeeReference = it },
+                    label = { Text("Paybill / Till / Account Ref (optional)") },
+                    modifier = Modifier.fillMaxWidth().testTag("bill_payee_ref_input")
                 )
                 if (accounts.isNotEmpty()) {
                     GlassAccountSelector(
@@ -435,21 +535,86 @@ fun ObligationEditorDialog(
                         onSelect = { accId = it }
                     )
                 }
+                Text("Category", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ObligationType.entries) { ot ->
                         GlassFilterChip(
                             selected = type == ot,
                             onClick = {
                                 type = ot
-                                if (existing == null) essential = ot != ObligationType.SUBSCRIPTION
+                                if (existing == null && preset == null) essential = ot != ObligationType.SUBSCRIPTION
                             },
                             label = { Text(ot.label) }
                         )
                     }
                 }
+                Text("Recurrence Cycle", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(ObligationFrequency.entries) { fr ->
                         GlassFilterChip(selected = freq == fr, onClick = { freq = fr }, label = { Text(fr.label) })
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Automated Local Reminder", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Offline notification before due date",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = reminderEnabled,
+                        onCheckedChange = { reminderEnabled = it },
+                        modifier = Modifier.testTag("bill_reminder_switch")
+                    )
+                }
+                if (reminderEnabled) {
+                    Text("Notify Before Due Date", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(0 to "Same day", 1 to "1 day", 3 to "3 days", 7 to "7 days")) { (days, lbl) ->
+                            GlassFilterChip(
+                                selected = reminderDaysBefore == days,
+                                onClick = { reminderDaysBefore = days },
+                                label = { Text(lbl) },
+                                modifier = Modifier.testTag("bill_lead_days_$days")
+                            )
+                        }
+                    }
+                    Text("Preferred Alert Time", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(listOf(8 to "08:00 AM", 9 to "09:00 AM", 18 to "06:00 PM")) { (hr, lbl) ->
+                            GlassFilterChip(
+                                selected = reminderHour == hr,
+                                onClick = { reminderHour = hr },
+                                label = { Text(lbl) }
+                            )
+                        }
+                    }
+                }
+                if (freq != ObligationFrequency.ONE_TIME) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Auto-advance on Pay", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "Roll forward to next ${freq.label.lowercase()} due date",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = autoAdvanceOnPay,
+                            onCheckedChange = { autoAdvanceOnPay = it },
+                            modifier = Modifier.testTag("bill_auto_advance_switch")
+                        )
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -459,23 +624,34 @@ fun ObligationEditorDialog(
             }
         },
         confirmButton = {
-            Button(onClick = {
-                attempted = true
-                if (title.isNotBlank() && amt > 0.0 && parsedDue != null) {
-                    onSave(
-                        (existing ?: UpcomingObligation()).copy(
-                            title = title.trim(),
-                            obligationType = type.name,
-                            amount = amt,
-                            dueDateMillis = parsedDue,
-                            frequency = freq.name,
-                            essential = essential,
-                            accountId = accId
-                        )
-                    )
-                    onDismiss()
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onSaveAndAddToCalendar != null) {
+                    TextButton(
+                        onClick = {
+                            attempted = true
+                            buildModel(System.currentTimeMillis())?.let { model ->
+                                onSaveAndAddToCalendar(model)
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.testTag("bill_save_calendar_button")
+                    ) {
+                        Text("Save & Calendar")
+                    }
                 }
-            }) { Text("Save") }
+                Button(
+                    onClick = {
+                        attempted = true
+                        buildModel()?.let { model ->
+                            onSave(model)
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.testTag("bill_save_button")
+                ) {
+                    Text("Save")
+                }
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -501,8 +677,8 @@ fun SettleObligationDialog(
 
     val amt = amountStr.replace(",", "").toDoubleOrNull() ?: 0.0
     val amtInvalid = attempted && amt <= 0.0
-    val isRecurring = obligation.resolvedFrequency != ObligationFrequency.ONE_TIME
-    val nextDue = if (isRecurring) {
+    val willAdvance = obligation.resolvedFrequency != ObligationFrequency.ONE_TIME && obligation.autoAdvanceOnPay
+    val nextDue = if (willAdvance) {
         LocaleFormatter.formatDate(
             LocaleFormatter.advanceDueDateMillis(obligation.dueDateMillis, obligation.resolvedFrequency, timezoneId),
             datePattern,
@@ -516,14 +692,21 @@ fun SettleObligationDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = if (isRecurring) {
-                        "Settling deducts the payment from your account, logs a ledger entry, and advances the next due date to $nextDue."
+                    text = if (willAdvance) {
+                        "Settling deducts the payment from your account, logs a ledger entry, rolls the due date forward to $nextDue, and schedules your next reminder."
                     } else {
-                        "Settling deducts the payment from your account, logs a ledger entry, and marks this one-time bill Paid."
+                        "Settling deducts the payment from your account, logs a ledger entry, and marks this bill Paid."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (obligation.payeeReference.isNotBlank()) {
+                    Text(
+                        text = "Reference: ${obligation.payeeReference}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 GlassTextField(
                     value = amountStr,
                     onValueChange = { amountStr = it },

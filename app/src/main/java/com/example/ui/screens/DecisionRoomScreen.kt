@@ -427,11 +427,11 @@ fun DecisionRoomScreen(
             }
         }
 
-        // On-Device Scenario Analysis Panel
+        // Gemini Explanation Panel
         item {
             AiExplanationPanel(
                 state = aiState,
-                title = "On-Device Scenario Analysis"
+                title = "Gemini Scenario Analysis"
             )
         }
 
