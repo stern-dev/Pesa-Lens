@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">PesaLens</string>
+    <string name="tagline">See the impact before you make the move.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="nav_pulse">Pulse</string>
+    <string name="nav_money_hub">Money Hub</string>
+    <string name="nav_decision_room">Decision Room</string>
+    <string name="nav_planning">Planning</string>
+    <string name="nav_insights">Insights</string>
+    <string name="health_disclaimer">Personal financial diagnostic only. Not a credit score and never used for lending decisions.</string>
+    <string name="forecast_disclaimer">Projections are estimates derived from your recorded history and assumptions, not guaranteed outcomes.</string>
+    <string name="import_safety_notice">PesaLens runs 100% offline with zero internet access and never requests M-PESA PINs or bank passwords.</string>
+    <string name="sms_vault_title">Local M-PESA SMS Vault</string>
+    <string name="sms_permission_rationale_title">Allow Offline M-PESA SMS Scanning?</string>
+    <string name="sms_permission_rationale_body">PesaLens reads only Safaricom MPESA confirmation messages from your inbox to extract amounts, fees, counterparties, and balances. This app holds zero INTERNET permission—every SMS stays strictly inside your device\'s local SQLite vault.</string>
+</resources>

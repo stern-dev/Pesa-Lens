@@ -1,0 +1,318 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User locale preferences, Financial Health dimension weights, custom categories, and onboarding state.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the owner." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "currencyCode": { "type": "string", "description": "ISO currency code, default KES." },
+        "countryCode": { "type": "string", "description": "ISO country code, default KE." },
+        "timezoneId": { "type": "string", "description": "IANA timezone ID, default Africa/Nairobi." },
+        "dateFormatPattern": { "type": "string", "description": "Date format pattern, default dd/MM/yyyy." },
+        "onboardingDone": { "type": "boolean", "description": "Whether 3-step guided setup is completed." },
+        "sampleDataActive": { "type": "boolean", "description": "Whether Kenyan sample data is currently active." },
+        "healthWeightsVersion": { "type": "integer", "description": "Version of the Financial Health weight model." },
+        "weightCashFlow": { "type": "integer" },
+        "weightSavings": { "type": "integer" },
+        "weightDebt": { "type": "integer" },
+        "weightSpending": { "type": "integer" },
+        "weightObligations": { "type": "integer" },
+        "weightProgress": { "type": "integer" },
+        "customCategories": { "type": "array", "description": "User-defined spending categories." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "currencyCode", "countryCode", "timezoneId", "dateFormatPattern", "onboardingDone", "sampleDataActive", "healthWeightsVersion", "createdAt", "updatedAt"]
+    },
+    "AuditTrailEntry": {
+      "title": "AuditTrailEntry",
+      "description": "Structured modification audit entry stored inside capped document auditTrail arrays.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string" },
+        "action": { "type": "string", "enum": ["CREATE", "UPDATE", "RECONCILE", "REPAYMENT", "SETTLEMENT", "BALANCE_SYNC"] },
+        "actorUid": { "type": "string" },
+        "actorLabel": { "type": "string" },
+        "summary": { "type": "string" },
+        "timestampMillis": { "type": "integer" },
+        "revision": { "type": "integer" }
+      },
+      "required": ["entryId", "action", "actorUid", "actorLabel", "summary", "timestampMillis", "revision"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "User financial account such as M-PESA, bank account, cash wallet, SACCO/MMF, or credit line.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["MPESA", "BANK", "CASH", "SACCO_MMF", "CREDIT"] },
+        "institution": { "type": "string" },
+        "balance": { "type": "number" },
+        "currency": { "type": "string" },
+        "localeTag": { "type": "string" },
+        "reconciledAtMillis": { "type": "integer" },
+        "includeInAvailableCash": { "type": "boolean" },
+        "sampleRecord": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "lastModifiedBy": { "type": "string" },
+        "revision": { "type": "integer" },
+        "lastModifiedAction": { "type": "string", "enum": ["CREATE", "UPDATE", "RECONCILE", "REPAYMENT", "SETTLEMENT", "BALANCE_SYNC"] },
+        "lastModifiedSummary": { "type": "string" },
+        "auditTrail": { "type": "array", "items": { "$ref": "#/entities/AuditTrailEntry" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "accountType", "balance", "currency", "localeTag", "reconciledAtMillis", "includeInAvailableCash", "sampleRecord", "createdBy", "lastModifiedBy", "revision", "lastModifiedAction", "lastModifiedSummary", "auditTrail", "createdAt", "updatedAt"]
+    },
+    "FinancialTransaction": {
+      "title": "FinancialTransaction",
+      "description": "Normalized financial transaction across manual entry or imported statements.",
+      "type": "object",
+      "properties": {
+        "dateMillis": { "type": "integer" },
+        "description": { "type": "string" },
+        "amount": { "type": "number" },
+        "currency": { "type": "string" },
+        "localeTag": { "type": "string" },
+        "txType": { "type": "string", "enum": ["INCOME", "EXPENSE", "TRANSFER", "SAVINGS_CONTRIBUTION", "DEBT_REPAYMENT"] },
+        "category": { "type": "string" },
+        "accountId": { "type": "string" },
+        "destinationAccountId": { "type": "string" },
+        "referenceNumber": { "type": "string" },
+        "source": { "type": "string", "enum": ["MANUAL", "CSV", "MPESA", "PDF", "SAMPLE"] },
+        "notes": { "type": "string" },
+        "importBatchId": { "type": "string" },
+        "rawLine": { "type": "string" },
+        "recurring": { "type": "boolean" },
+        "essential": { "type": "boolean" },
+        "sampleRecord": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "lastModifiedBy": { "type": "string" },
+        "revision": { "type": "integer" },
+        "lastModifiedAction": { "type": "string", "enum": ["CREATE", "UPDATE", "RECONCILE", "REPAYMENT", "SETTLEMENT", "BALANCE_SYNC"] },
+        "lastModifiedSummary": { "type": "string" },
+        "auditTrail": { "type": "array", "items": { "$ref": "#/entities/AuditTrailEntry" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dateMillis", "description", "amount", "currency", "localeTag", "txType", "category", "accountId", "source", "recurring", "essential", "sampleRecord", "createdBy", "lastModifiedBy", "revision", "lastModifiedAction", "lastModifiedSummary", "auditTrail", "createdAt", "updatedAt"]
+    },
+    "ImportBatch": {
+      "title": "ImportBatch",
+      "description": "Audit log for statement imports.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "sourceFormat": { "type": "string", "enum": ["CSV", "MPESA_CSV", "PDF"] },
+        "totalRows": { "type": "integer" },
+        "approvedCount": { "type": "integer" },
+        "skippedCount": { "type": "integer" },
+        "duplicateCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileName", "sourceFormat", "totalRows", "approvedCount", "skippedCount", "duplicateCount", "createdAt", "updatedAt"]
+    },
+    "IncomeSource": {
+      "title": "IncomeSource",
+      "description": "Expected recurring or irregular income stream.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "incomeCategory": { "type": "string", "enum": ["EMPLOYMENT", "FREELANCE", "SIDE_HUSTLE", "RENTAL", "INVESTMENT", "OTHER"] },
+        "expectedAmount": { "type": "number" },
+        "frequency": { "type": "string", "enum": ["WEEKLY", "BIWEEKLY", "MONTHLY", "IRREGULAR"] },
+        "accountId": { "type": "string" },
+        "recurring": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "sampleRecord": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "incomeCategory", "expectedAmount", "frequency", "recurring", "active", "sampleRecord", "createdAt", "updatedAt"]
+    },
+    "BudgetPlan": {
+      "title": "BudgetPlan",
+      "description": "Category budget with currency localization and audit history.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string" },
+        "limitAmount": { "type": "number" },
+        "currency": { "type": "string" },
+        "localeTag": { "type": "string" },
+        "periodType": { "type": "string", "enum": ["WEEKLY", "MONTHLY", "QUARTERLY"] },
+        "alertThresholdPct": { "type": "integer" },
+        "essential": { "type": "boolean" },
+        "sampleRecord": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "lastModifiedBy": { "type": "string" },
+        "revision": { "type": "integer" },
+        "lastModifiedAction": { "type": "string", "enum": ["CREATE", "UPDATE", "RECONCILE", "REPAYMENT", "SETTLEMENT", "BALANCE_SYNC"] },
+        "lastModifiedSummary": { "type": "string" },
+        "auditTrail": { "type": "array", "items": { "$ref": "#/entities/AuditTrailEntry" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["category", "limitAmount", "currency", "localeTag", "periodType", "alertThresholdPct", "essential", "sampleRecord", "createdBy", "lastModifiedBy", "revision", "lastModifiedAction", "lastModifiedSummary", "auditTrail", "createdAt", "updatedAt"]
+    },
+    "SavingsGoal": {
+      "title": "SavingsGoal",
+      "description": "Tracked savings goal or emergency fund.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "goalType": { "type": "string", "enum": ["EMERGENCY_FUND", "EDUCATION", "TRAVEL", "VEHICLE", "HOME", "ELECTRONICS", "BUSINESS_CAPITAL", "CUSTOM"] },
+        "targetAmount": { "type": "number" },
+        "currentAmount": { "type": "number" },
+        "targetDateMillis": { "type": "integer" },
+        "frequency": { "type": "string", "enum": ["WEEKLY", "MONTHLY"] },
+        "plannedContribution": { "type": "number" },
+        "emergencyFund": { "type": "boolean" },
+        "sampleRecord": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "goalType", "targetAmount", "currentAmount", "targetDateMillis", "frequency", "plannedContribution", "emergencyFund", "sampleRecord", "createdAt", "updatedAt"]
+    },
+    "UpcomingObligation": {
+      "title": "UpcomingObligation",
+      "description": "Recurring commitment or upcoming bill.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "obligationType": { "type": "string", "enum": ["RENT", "SCHOOL_FEES", "UTILITIES", "INSURANCE", "SUBSCRIPTION", "LOAN_REPAYMENT", "OTHER"] },
+        "amount": { "type": "number" },
+        "dueDateMillis": { "type": "integer" },
+        "frequency": { "type": "string", "enum": ["ONE_TIME", "WEEKLY", "MONTHLY", "QUARTERLY", "YEARLY"] },
+        "essential": { "type": "boolean" },
+        "paid": { "type": "boolean" },
+        "accountId": { "type": "string" },
+        "sampleRecord": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "obligationType", "amount", "dueDateMillis", "frequency", "essential", "paid", "sampleRecord", "createdAt", "updatedAt"]
+    },
+    "DebtAccount": {
+      "title": "DebtAccount",
+      "description": "Tracked loan or liability with interest method, currency localization, and audit history.",
+      "type": "object",
+      "properties": {
+        "lender": { "type": "string" },
+        "debtType": { "type": "string", "enum": ["PERSONAL", "BANK", "MOBILE", "CREDIT", "INFORMAL", "OTHER"] },
+        "originalPrincipal": { "type": "number" },
+        "outstandingPrincipal": { "type": "number" },
+        "currency": { "type": "string" },
+        "localeTag": { "type": "string" },
+        "annualInterestRate": { "type": "number" },
+        "interestMethod": { "type": "string", "enum": ["REDUCING_BALANCE", "FLAT_RATE"] },
+        "repaymentFrequency": { "type": "string", "enum": ["WEEKLY", "MONTHLY"] },
+        "repaymentAmount": { "type": "number" },
+        "feesAmount": { "type": "number" },
+        "startDateMillis": { "type": "integer" },
+        "dueDateMillis": { "type": "integer" },
+        "durationMonths": { "type": "integer" },
+        "verifiedTerms": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAID_OFF"] },
+        "sampleRecord": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "lastModifiedBy": { "type": "string" },
+        "revision": { "type": "integer" },
+        "lastModifiedAction": { "type": "string", "enum": ["CREATE", "UPDATE", "RECONCILE", "REPAYMENT", "SETTLEMENT", "BALANCE_SYNC"] },
+        "lastModifiedSummary": { "type": "string" },
+        "auditTrail": { "type": "array", "items": { "$ref": "#/entities/AuditTrailEntry" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lender", "debtType", "originalPrincipal", "outstandingPrincipal", "currency", "localeTag", "annualInterestRate", "interestMethod", "repaymentFrequency", "repaymentAmount", "feesAmount", "startDateMillis", "dueDateMillis", "durationMonths", "verifiedTerms", "status", "sampleRecord", "createdBy", "lastModifiedBy", "revision", "lastModifiedAction", "lastModifiedSummary", "auditTrail", "createdAt", "updatedAt"]
+    },
+    "SavedSimulation": {
+      "title": "SavedSimulation",
+      "description": "Saved Decision Room financial scenario simulation.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "templateType": { "type": "string", "enum": ["PURCHASE_AFFORDABILITY", "LOAN_SIMULATOR", "INCOME_SHOCK", "EXPENSE_CHANGE", "EMERGENCY_FUND", "EARLY_DEBT_PAYOFF"] },
+        "assumptionsSummary": { "type": "string" },
+        "primaryAmount": { "type": "number" },
+        "secondaryAmount": { "type": "number" },
+        "durationMonths": { "type": "integer" },
+        "ratePct": { "type": "number" },
+        "cashImpact": { "type": "number" },
+        "monthlySurplusDelta": { "type": "number" },
+        "newRunwayMonths": { "type": "number" },
+        "verdict": { "type": "string", "enum": ["AFFORDABLE", "CAUTION", "STRAINED"] },
+        "aiExplanation": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "templateType", "assumptionsSummary", "primaryAmount", "secondaryAmount", "durationMonths", "ratePct", "cashImpact", "monthlySurplusDelta", "newRunwayMonths", "verdict", "createdAt", "updatedAt"]
+    },
+    "ForecastSnapshot": {
+      "title": "ForecastSnapshot",
+      "description": "Recorded forecast snapshot for projected-vs-actual accuracy comparison.",
+      "type": "object",
+      "properties": {
+        "horizonDays": { "type": "integer" },
+        "baselineCash": { "type": "number" },
+        "projectedEndingCash": { "type": "number" },
+        "projectedIncome": { "type": "number" },
+        "projectedExpenses": { "type": "number" },
+        "scenarioMode": { "type": "string", "enum": ["BEST", "EXPECTED", "ADVERSE"] },
+        "targetDateMillis": { "type": "integer" },
+        "assumptionsNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["horizonDays", "baselineCash", "projectedEndingCash", "projectedIncome", "projectedExpenses", "scenarioMode", "targetDateMillis", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, locale, and Financial Health weight settings."
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "User financial accounts."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/FinancialTransaction" },
+      "description": "User transactions."
+    },
+    "/users/{userId}/importBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/ImportBatch" },
+      "description": "Statement import batches."
+    },
+    "/users/{userId}/incomeSources/{sourceId}": {
+      "schema": { "$ref": "#/entities/IncomeSource" },
+      "description": "Expected and recurring income sources."
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/BudgetPlan" },
+      "description": "Category budget plans."
+    },
+    "/users/{userId}/savingsGoals/{goalId}": {
+      "schema": { "$ref": "#/entities/SavingsGoal" },
+      "description": "Savings goals and emergency fund targets."
+    },
+    "/users/{userId}/obligations/{obligationId}": {
+      "schema": { "$ref": "#/entities/UpcomingObligation" },
+      "description": "Upcoming recurring bills and commitments."
+    },
+    "/users/{userId}/debts/{debtId}": {
+      "schema": { "$ref": "#/entities/DebtAccount" },
+      "description": "Active and paid-off debts."
+    },
+    "/users/{userId}/simulations/{simulationId}": {
+      "schema": { "$ref": "#/entities/SavedSimulation" },
+      "description": "Saved Decision Room scenarios."
+    },
+    "/users/{userId}/forecastSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/ForecastSnapshot" },
+      "description": "Saved cash-flow forecast snapshots."
+    }
+  }
+}

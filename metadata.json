@@ -1,0 +1,6 @@
+{
+  "name": "PesaLens",
+  "description": "Personal finance intelligence and Decision Room platform for Kenya and East Africa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

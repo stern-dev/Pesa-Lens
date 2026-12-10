@@ -1,0 +1,556 @@
+package com.example
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.AutoGraph
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Analytics
+import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
+import com.example.data.repository.LocalMpesaSmsRepository
+import com.example.data.repository.PesaLensRepository
+import com.example.domain.ai.GeminiExplanationService
+import com.example.ui.PesaLensUiState
+import com.example.ui.PesaLensViewModel
+import com.example.ui.components.AmbientGlassBackdrop
+import com.example.ui.components.EditorialCard
+import com.example.ui.components.GlassChromeDivider
+import com.example.ui.components.KenyanFlagRibbon
+import com.example.ui.screens.AddTransactionDialog
+import com.example.ui.screens.DecisionRoomScreen
+import com.example.ui.screens.InsightsAndHealthScreen
+import com.example.ui.screens.MoneyHubScreen
+import com.example.ui.screens.PlanningAndDebtScreen
+import com.example.ui.screens.PulseScreen
+import com.example.ui.screens.SettingsDialog
+import com.example.ui.theme.PesaLensTheme
+import com.example.ui.theme.PesaLensThemeTokens
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+class MainActivity : ComponentActivity() {
+    private val _sharedSmsFlow = MutableStateFlow<String?>(null)
+    private val sharedSmsFlow = _sharedSmsFlow.asStateFlow()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        captureSharedSmsIntent(intent)
+
+        setContent {
+            val sharedSms by sharedSmsFlow.collectAsStateWithLifecycle()
+            PesaLensTheme {
+                AmbientGlassBackdrop(modifier = Modifier.fillMaxSize()) {
+                    AppNavigation(
+                        sharedSmsText = sharedSms,
+                        onConsumeSharedSms = { _sharedSmsFlow.value = null }
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureSharedSmsIntent(intent)
+    }
+
+    private fun captureSharedSmsIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            if (!sharedText.isNullOrBlank()) {
+                _sharedSmsFlow.value = sharedText
+            }
+        }
+    }
+}
+
+private enum class PesaLensTab(
+    val titleRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val tag: String
+) {
+    PULSE(R.string.nav_pulse, Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_pulse"),
+    MONEY_HUB(R.string.nav_money_hub, Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet, "nav_money_hub"),
+    DECISION_ROOM(R.string.nav_decision_room, Icons.Rounded.AutoGraph, Icons.Outlined.AutoGraph, "nav_decision_room"),
+    PLANNING(R.string.nav_planning, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_planning"),
+    INSIGHTS(R.string.nav_insights, Icons.Rounded.Analytics, Icons.Outlined.Analytics, "nav_insights")
+}
+
+@Composable
+fun AppNavigation(
+    sharedSmsText: String? = null,
+    onConsumeSharedSms: () -> Unit = {}
+) {
+    val viewModel: PesaLensViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                val repo = PesaLensRepository(app)
+                val smsRepo = LocalMpesaSmsRepository(app)
+                val ai = GeminiExplanationService()
+                PesaLensViewModel(
+                    repository = repo,
+                    smsRepository = smsRepo,
+                    aiService = ai,
+                    currentUserId = PesaLensRepository.LOCAL_USER_ID,
+                    displayName = "Offline Vault"
+                )
+            }
+        }
+    )
+    PesaLensWorkspace(
+        viewModel = viewModel,
+        sharedSmsText = sharedSmsText,
+        onConsumeSharedSms = onConsumeSharedSms
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PesaLensWorkspace(
+    viewModel: PesaLensViewModel,
+    sharedSmsText: String?,
+    onConsumeSharedSms: () -> Unit
+) {
+    val context = LocalContext.current
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val decisionInput by viewModel.decisionInput.collectAsStateWithLifecycle()
+    val comparisonA by viewModel.comparisonSlotA.collectAsStateWithLifecycle()
+    val comparisonB by viewModel.comparisonSlotB.collectAsStateWithLifecycle()
+    val decisionAiState by viewModel.decisionAiState.collectAsStateWithLifecycle()
+    val insightsAiState by viewModel.insightsAiState.collectAsStateWithLifecycle()
+    val importPreview by viewModel.importPreview.collectAsStateWithLifecycle()
+    val lastImportSummary by viewModel.lastImportSummary.collectAsStateWithLifecycle()
+    val smsVaultRecords by viewModel.smsVaultRecords.collectAsStateWithLifecycle()
+    val lastSmsScanSummary by viewModel.lastSmsScanSummary.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var currentTab by remember { mutableStateOf(PesaLensTab.PULSE) }
+    var moneyHubSubTab by remember { mutableIntStateOf(0) }
+    var showAddTxDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(sharedSmsText) {
+        if (!sharedSmsText.isNullOrBlank()) {
+            moneyHubSubTab = 0
+            currentTab = PesaLensTab.MONEY_HUB
+        }
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage
+        if (!msg.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearSnackbar()
+        }
+    }
+
+    // Back button returns secondary tabs to Pulse home tab cleanly
+    BackHandler(enabled = currentTab != PesaLensTab.PULSE) {
+        currentTab = PesaLensTab.PULSE
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+        val glass = PesaLensThemeTokens.glass
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                Column {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.headlineMedium
+                                )
+                                Text(
+                                    text = stringResource(currentTab.titleRes),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        actions = {
+                            IconButton(
+                                onClick = { showSettingsDialog = true },
+                                modifier = Modifier.testTag("settings_button")
+                            ) {
+                                Icon(Icons.Rounded.Settings, contentDescription = "Workspace settings")
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = glass.glassChrome,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                    GlassChromeDivider()
+                    KenyanFlagRibbon(height = 2.5.dp)
+                    if (isBusy) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            bottomBar = {
+                if (!useRail) {
+                    Column {
+                        GlassChromeDivider()
+                        NavigationBar(
+                            containerColor = glass.glassChrome,
+                            tonalElevation = 0.dp
+                        ) {
+                            val navColors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            PesaLensTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = {
+                                        if (tab == PesaLensTab.MONEY_HUB) moneyHubSubTab = 0
+                                        currentTab = tab
+                                    },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.titleRes)
+                                        )
+                                    },
+                                    label = { Text(stringResource(tab.titleRes), maxLines = 1) },
+                                    colors = navColors,
+                                    modifier = Modifier.testTag(tab.tag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail) {
+                    NavigationRail(containerColor = glass.glassChrome) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        PesaLensTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    if (tab == PesaLensTab.MONEY_HUB) moneyHubSubTab = 0
+                                    currentTab = tab
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = stringResource(tab.titleRes)
+                                    )
+                                },
+                                label = { Text(stringResource(tab.titleRes)) },
+                                colors = railColors,
+                                modifier = Modifier.testTag(tab.tag)
+                            )
+                        }
+                    }
+                    VerticalDivider(thickness = 1.dp, color = glass.glassChromeBorder)
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(modifier = Modifier.widthIn(max = 880.dp).fillMaxSize()) {
+                        when (val s = uiState) {
+                            is PesaLensUiState.Loading -> {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                            is PesaLensUiState.Error -> {
+                                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                    EditorialCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
+                                        Text("Unable to sync workspace", style = MaterialTheme.typography.titleMedium)
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(s.message, style = MaterialTheme.typography.bodySmall)
+                                        Spacer(Modifier.height(12.dp))
+                                        Button(
+                                            onClick = viewModel::retryWorkspaceInit,
+                                            modifier = Modifier.testTag("retry_sync_button")
+                                        ) {
+                                            Text("Retry Sync")
+                                        }
+                                    }
+                                }
+                            }
+                            is PesaLensUiState.Ready -> {
+                                when (currentTab) {
+                                    PesaLensTab.PULSE -> PulseScreen(
+                                        state = s,
+                                        onSelectPeriod = viewModel::selectPeriod,
+                                        onQuickAddTransaction = { showAddTxDialog = true },
+                                        onOpenImport = {
+                                            moneyHubSubTab = 3
+                                            currentTab = PesaLensTab.MONEY_HUB
+                                        },
+                                        onOpenDecisionRoom = { currentTab = PesaLensTab.DECISION_ROOM },
+                                        onOpenInsights = { currentTab = PesaLensTab.INSIGHTS },
+                                        onCompleteOnboarding = viewModel::savePreferences,
+                                        onAddAccount = viewModel::addAccount,
+                                        onSeedSample = viewModel::seedSampleWorkspace
+                                    )
+
+                                    PesaLensTab.MONEY_HUB -> MoneyHubScreen(
+                                        state = s,
+                                        initialSubTab = moneyHubSubTab,
+                                        importPreview = importPreview,
+                                        lastImportSummary = lastImportSummary,
+                                        onOpenAddTransaction = { showAddTxDialog = true },
+                                        onAddAccount = viewModel::addAccount,
+                                        onUpdateAccount = viewModel::updateAccount,
+                                        onReconcileAccount = viewModel::reconcileAccount,
+                                        onUpdateTransaction = viewModel::updateTransaction,
+                                        onDeleteTransaction = viewModel::deleteTransactionWithReversal,
+                                        onDeleteRecord = viewModel::deleteRecord,
+                                        onAddCustomCategory = viewModel::addCustomCategory,
+                                        onAddIncomeSource = viewModel::addIncomeSource,
+                                        onUpdateIncomeSource = viewModel::updateIncomeSource,
+                                        onExportCsv = { uri, list ->
+                                            viewModel.exportTransactionsCsv(
+                                                context.contentResolver,
+                                                uri,
+                                                list,
+                                                s.accounts,
+                                                s.locale.dateFormatPattern,
+                                                s.locale.timezoneId
+                                            )
+                                        },
+                                        onPickImportUri = { uri ->
+                                            viewModel.startImportFromUri(
+                                                context.contentResolver,
+                                                uri,
+                                                s.transactions,
+                                                s.locale.timezoneId
+                                            )
+                                        },
+                                        onTrySampleCsv = {
+                                            viewModel.importTemplateCsvDemo(s.transactions, s.locale.timezoneId)
+                                        },
+                                        onToggleImportRow = viewModel::toggleImportRowApproval,
+                                        onUpdateImportRowCategory = viewModel::updateImportRowCategory,
+                                        onCommitImport = { accId ->
+                                            val targetAcc = s.accounts.firstOrNull { it.id == accId }
+                                            viewModel.commitApprovedImport(
+                                                accountId = accId,
+                                                currencyCode = targetAcc?.resolvedCurrency ?: s.locale.currencyCode,
+                                                localeTag = targetAcc?.resolvedLocaleTag ?: s.locale.resolvedLocaleTag
+                                            )
+                                        },
+                                        onDismissImport = viewModel::dismissImportPreview,
+                                        sharedSmsText = sharedSmsText,
+                                        onConsumeSharedSms = onConsumeSharedSms,
+                                        onCommitMpesaSmsImport = { parsed, txs, accId ->
+                                            viewModel.commitMpesaSmsImport(parsed, txs, accId, s.transactions)
+                                        },
+                                        smsVaultRecords = smsVaultRecords,
+                                        lastSmsScanSummary = lastSmsScanSummary,
+                                        onScanMpesaInbox = {
+                                            viewModel.scanMpesaInbox(context.contentResolver, s.locale.timezoneId)
+                                        },
+                                        onImportVaultRecords = { records, accId, combineFee ->
+                                            viewModel.importVaultRecordsToLedger(
+                                                records = records,
+                                                targetAccountId = accId,
+                                                combineFeeWithMain = combineFee,
+                                                existingTransactions = s.transactions,
+                                                currencyCode = s.locale.currencyCode,
+                                                localeTag = s.locale.resolvedLocaleTag,
+                                                timezoneId = s.locale.timezoneId
+                                            )
+                                        },
+                                        onDeleteVaultRecord = viewModel::deleteVaultRecord,
+                                        onClearSmsVault = viewModel::clearVaultRecords,
+                                        onShowMessage = viewModel::showMessage
+                                    )
+
+                                    PesaLensTab.DECISION_ROOM -> DecisionRoomScreen(
+                                        state = s,
+                                        input = decisionInput,
+                                        comparisonA = comparisonA,
+                                        comparisonB = comparisonB,
+                                        aiState = decisionAiState,
+                                        onSelectTemplate = viewModel::selectDecisionTemplate,
+                                        onUpdateInput = viewModel::updateDecisionInput,
+                                        onSaveScenario = viewModel::saveScenario,
+                                        onLoadSaved = viewModel::loadSavedSimulation,
+                                        onPinA = viewModel::pinComparisonA,
+                                        onPinB = viewModel::pinComparisonB,
+                                        onExplainWithAi = viewModel::explainDecisionWithAi,
+                                        onDeleteSaved = { id -> viewModel.deleteRecord("simulations", id, "Scenario") }
+                                    )
+
+                                    PesaLensTab.PLANNING -> PlanningAndDebtScreen(
+                                        state = s,
+                                        onSaveBudget = viewModel::saveBudget,
+                                        onAddGoal = viewModel::addSavingsGoal,
+                                        onUpdateGoal = viewModel::updateSavingsGoal,
+                                        onContributeGoal = { goal, amt, srcId, destId ->
+                                            viewModel.contributeToGoal(goal, amt, srcId, destId, s.locale.currencyCode)
+                                        },
+                                        onAddObligation = viewModel::addObligation,
+                                        onUpdateObligation = viewModel::updateObligation,
+                                        onSettleObligation = { ob, accId, amt ->
+                                            viewModel.settleObligation(
+                                                ob,
+                                                accId,
+                                                amt,
+                                                s.locale.currencyCode,
+                                                s.locale.dateFormatPattern,
+                                                s.locale.timezoneId
+                                            )
+                                        },
+                                        onToggleObligationPaid = viewModel::toggleObligationPaid,
+                                        onAddDebt = viewModel::addDebt,
+                                        onUpdateDebt = viewModel::updateDebt,
+                                        onRecordDebtPayment = { debt, amt, accId ->
+                                            viewModel.recordDebtPayment(debt, amt, accId, s.locale.currencyCode)
+                                        },
+                                        onDeleteRecord = viewModel::deleteRecord
+                                    )
+
+                                    PesaLensTab.INSIGHTS -> InsightsAndHealthScreen(
+                                        state = s,
+                                        aiState = insightsAiState,
+                                        onUpdateForecastParams = viewModel::updateForecastParams,
+                                        onSaveForecastSnapshot = viewModel::saveForecastSnapshot,
+                                        onExplainInsightsWithAi = viewModel::explainInsightsWithAi,
+                                        onUpdateHealthWeights = viewModel::updateHealthWeights
+                                    )
+                                }
+
+                                if (showAddTxDialog) {
+                                    AddTransactionDialog(
+                                        accounts = s.accounts,
+                                        allCategories = s.allCategories,
+                                        currencyCode = s.locale.currencyCode,
+                                        localeTag = s.locale.resolvedLocaleTag,
+                                        onDismiss = { showAddTxDialog = false },
+                                        onSave = viewModel::addTransaction
+                                    )
+                                }
+
+                                if (showSettingsDialog) {
+                                    SettingsDialog(
+                                        profile = s.profile,
+                                        transactionCount = s.transactions.size,
+                                        onDismiss = { showSettingsDialog = false },
+                                        onSaveLocale = viewModel::savePreferences,
+                                        onLoadSample = viewModel::seedSampleWorkspace,
+                                        onClearSample = viewModel::clearSampleWorkspace,
+                                        onExportCsvUri = { uri ->
+                                            viewModel.exportTransactionsCsv(
+                                                context.contentResolver,
+                                                uri,
+                                                s.transactions,
+                                                s.accounts,
+                                                s.locale.dateFormatPattern,
+                                                s.locale.timezoneId
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

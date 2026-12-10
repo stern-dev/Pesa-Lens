@@ -1,0 +1,584 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamps(data) {
+      return data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidCurrency(code) {
+      return code is string && code.size() >= 3 && code.size() <= 5 && code.matches('^[A-Z]{3,5}$');
+    }
+
+    function isValidLocaleTag(tag) {
+      return tag is string && tag.size() >= 2 && tag.size() <= 20 && tag.matches('^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*$');
+    }
+
+    function isValidAuditAction(action) {
+      return action in ['CREATE', 'UPDATE', 'RECONCILE', 'REPAYMENT', 'SETTLEMENT', 'BALANCE_SYNC'];
+    }
+
+    function isValidAuditEntry(entry) {
+      return entry is map &&
+             entry.keys().size() == 7 &&
+             entry.keys().hasAll(['entryId', 'action', 'actorUid', 'actorLabel', 'summary', 'timestampMillis', 'revision']) &&
+             entry.entryId is string && entry.entryId.size() >= 1 && entry.entryId.size() <= 64 &&
+             isValidAuditAction(entry.action) &&
+             entry.actorUid is string && entry.actorUid.size() <= 128 &&
+             entry.actorLabel is string && entry.actorLabel.size() >= 1 && entry.actorLabel.size() <= 80 &&
+             entry.summary is string && entry.summary.size() >= 1 && entry.summary.size() <= 240 &&
+             entry.timestampMillis is number && entry.timestampMillis > 0 &&
+             entry.revision is int && entry.revision >= 1;
+    }
+
+    function isValidAuditCreate(data, userId) {
+      return isValidLocaleTag(data.localeTag) &&
+             data.createdBy == userId &&
+             data.lastModifiedBy == userId &&
+             data.revision is int && data.revision == 1 &&
+             isValidAuditAction(data.lastModifiedAction) &&
+             data.lastModifiedSummary is string && data.lastModifiedSummary.size() >= 1 && data.lastModifiedSummary.size() <= 240 &&
+             data.auditTrail is list && data.auditTrail.size() >= 1 && data.auditTrail.size() <= 25 &&
+             isValidAuditEntry(data.auditTrail[0]);
+    }
+
+    function isValidAuditOptional(data, userId) {
+      return (!('localeTag' in data) || isValidLocaleTag(data.localeTag)) &&
+             (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128 && (data.createdBy == '' || data.createdBy == userId))) &&
+             (!('lastModifiedBy' in data) || (data.lastModifiedBy is string && data.lastModifiedBy.size() <= 128 && (data.lastModifiedBy == '' || data.lastModifiedBy == userId))) &&
+             (!('revision' in data) || (data.revision is int && data.revision >= 1)) &&
+             (!('lastModifiedAction' in data) || isValidAuditAction(data.lastModifiedAction)) &&
+             (!('lastModifiedSummary' in data) || (data.lastModifiedSummary is string && data.lastModifiedSummary.size() <= 240)) &&
+             (!('auditTrail' in data) || (data.auditTrail is list && data.auditTrail.size() <= 25 && (data.auditTrail.size() == 0 || isValidAuditEntry(data.auditTrail[data.auditTrail.size() - 1]))));
+    }
+
+    function isCreatedByPreserved(userId) {
+      return (!('createdBy' in resource.data) && (!('createdBy' in request.resource.data) || request.resource.data.createdBy == userId)) ||
+             ('createdBy' in resource.data && (resource.data.createdBy == '' ? (!('createdBy' in request.resource.data) || request.resource.data.createdBy == '' || request.resource.data.createdBy == userId) : request.resource.data.createdBy == resource.data.createdBy));
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+             data.currencyCode is string && data.currencyCode.size() >= 3 && data.currencyCode.size() <= 5 &&
+             data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 4 &&
+             data.timezoneId is string && data.timezoneId.size() >= 2 && data.timezoneId.size() <= 60 &&
+             data.dateFormatPattern is string && data.dateFormatPattern.size() >= 4 && data.dateFormatPattern.size() <= 24 &&
+             data.onboardingDone is bool &&
+             data.sampleDataActive is bool &&
+             data.healthWeightsVersion is int && data.healthWeightsVersion >= 1 && data.healthWeightsVersion <= 100 &&
+             (!('weightCashFlow' in data) || (data.weightCashFlow is int && data.weightCashFlow >= 0 && data.weightCashFlow <= 100)) &&
+             (!('weightSavings' in data) || (data.weightSavings is int && data.weightSavings >= 0 && data.weightSavings <= 100)) &&
+             (!('weightDebt' in data) || (data.weightDebt is int && data.weightDebt >= 0 && data.weightDebt <= 100)) &&
+             (!('weightSpending' in data) || (data.weightSpending is int && data.weightSpending >= 0 && data.weightSpending <= 100)) &&
+             (!('weightObligations' in data) || (data.weightObligations is int && data.weightObligations >= 0 && data.weightObligations <= 100)) &&
+             (!('weightProgress' in data) || (data.weightProgress is int && data.weightProgress >= 0 && data.weightProgress <= 100)) &&
+             (!('customCategories' in data) || (data.customCategories is list && data.customCategories.size() <= 30 && (data.customCategories.size() == 0 || data.customCategories[0] is string)));
+    }
+
+    function isValidAccount(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.accountType in ['MPESA', 'BANK', 'CASH', 'SACCO_MMF', 'CREDIT'] &&
+             (!('institution' in data) || (data.institution is string && data.institution.size() <= 60)) &&
+             data.balance is number &&
+             isValidCurrency(data.currency) &&
+             data.reconciledAtMillis is number && data.reconciledAtMillis >= 0 &&
+             data.includeInAvailableCash is bool &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidTransaction(data) {
+      return data.dateMillis is number && data.dateMillis > 0 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 160 &&
+             data.amount is number && data.amount > 0 &&
+             isValidCurrency(data.currency) &&
+             data.txType in ['INCOME', 'EXPENSE', 'TRANSFER', 'SAVINGS_CONTRIBUTION', 'DEBT_REPAYMENT'] &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.accountId is string && data.accountId.size() >= 1 && data.accountId.size() <= 128 &&
+             (!('destinationAccountId' in data) || (data.destinationAccountId is string && data.destinationAccountId.size() <= 128)) &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 64)) &&
+             data.source in ['MANUAL', 'CSV', 'MPESA', 'PDF', 'SAMPLE'] &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+             (!('importBatchId' in data) || (data.importBatchId is string && data.importBatchId.size() <= 128)) &&
+             (!('rawLine' in data) || (data.rawLine is string && data.rawLine.size() <= 500)) &&
+             data.recurring is bool &&
+             data.essential is bool &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidImportBatch(data) {
+      return data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120 &&
+             data.sourceFormat in ['CSV', 'MPESA_CSV', 'MPESA_SMS', 'PDF'] &&
+             data.totalRows is int && data.totalRows >= 0 &&
+             data.approvedCount is int && data.approvedCount >= 0 &&
+             data.skippedCount is int && data.skippedCount >= 0 &&
+             data.duplicateCount is int && data.duplicateCount >= 0;
+    }
+
+    function isValidIncomeSource(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.incomeCategory in ['EMPLOYMENT', 'FREELANCE', 'SIDE_HUSTLE', 'RENTAL', 'INVESTMENT', 'OTHER'] &&
+             data.expectedAmount is number && data.expectedAmount >= 0 &&
+             data.frequency in ['WEEKLY', 'BIWEEKLY', 'MONTHLY', 'IRREGULAR'] &&
+             (!('accountId' in data) || (data.accountId is string && data.accountId.size() <= 128)) &&
+             data.recurring is bool &&
+             data.active is bool &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidBudget(data) {
+      return data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.limitAmount is number && data.limitAmount > 0 &&
+             (!('currency' in data) || isValidCurrency(data.currency)) &&
+             data.periodType in ['WEEKLY', 'MONTHLY', 'QUARTERLY'] &&
+             data.alertThresholdPct is int && data.alertThresholdPct >= 10 && data.alertThresholdPct <= 100 &&
+             data.essential is bool &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidSavingsGoal(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.goalType in ['EMERGENCY_FUND', 'EDUCATION', 'TRAVEL', 'VEHICLE', 'HOME', 'ELECTRONICS', 'BUSINESS_CAPITAL', 'CUSTOM'] &&
+             data.targetAmount is number && data.targetAmount > 0 &&
+             data.currentAmount is number && data.currentAmount >= 0 &&
+             data.targetDateMillis is number && data.targetDateMillis > 0 &&
+             data.frequency in ['WEEKLY', 'MONTHLY'] &&
+             data.plannedContribution is number && data.plannedContribution >= 0 &&
+             data.emergencyFund is bool &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidObligation(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.obligationType in ['RENT', 'SCHOOL_FEES', 'UTILITIES', 'INSURANCE', 'SUBSCRIPTION', 'LOAN_REPAYMENT', 'OTHER'] &&
+             data.amount is number && data.amount > 0 &&
+             data.dueDateMillis is number && data.dueDateMillis > 0 &&
+             data.frequency in ['ONE_TIME', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'] &&
+             data.essential is bool &&
+             data.paid is bool &&
+             (!('accountId' in data) || (data.accountId is string && data.accountId.size() <= 128)) &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidDebt(data) {
+      return data.lender is string && data.lender.size() >= 1 && data.lender.size() <= 80 &&
+             data.debtType in ['PERSONAL', 'BANK', 'MOBILE', 'CREDIT', 'INFORMAL', 'OTHER'] &&
+             data.originalPrincipal is number && data.originalPrincipal > 0 &&
+             data.outstandingPrincipal is number && data.outstandingPrincipal >= 0 &&
+             (!('currency' in data) || isValidCurrency(data.currency)) &&
+             data.annualInterestRate is number && data.annualInterestRate >= 0 && data.annualInterestRate <= 500 &&
+             data.interestMethod in ['REDUCING_BALANCE', 'FLAT_RATE'] &&
+             data.repaymentFrequency in ['WEEKLY', 'MONTHLY'] &&
+             data.repaymentAmount is number && data.repaymentAmount >= 0 &&
+             data.feesAmount is number && data.feesAmount >= 0 &&
+             data.startDateMillis is number && data.startDateMillis > 0 &&
+             data.dueDateMillis is number && data.dueDateMillis > 0 &&
+             data.durationMonths is int && data.durationMonths >= 1 && data.durationMonths <= 480 &&
+             data.verifiedTerms is bool &&
+             data.status in ['ACTIVE', 'PAID_OFF'] &&
+             data.sampleRecord is bool;
+    }
+
+    function isValidSimulation(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.templateType in ['PURCHASE_AFFORDABILITY', 'LOAN_SIMULATOR', 'INCOME_SHOCK', 'EXPENSE_CHANGE', 'EMERGENCY_FUND', 'EARLY_DEBT_PAYOFF'] &&
+             data.assumptionsSummary is string && data.assumptionsSummary.size() >= 1 && data.assumptionsSummary.size() <= 400 &&
+             data.primaryAmount is number &&
+             data.secondaryAmount is number &&
+             data.durationMonths is int && data.durationMonths >= 0 && data.durationMonths <= 480 &&
+             data.ratePct is number && data.ratePct >= 0 &&
+             data.cashImpact is number &&
+             data.monthlySurplusDelta is number &&
+             data.newRunwayMonths is number &&
+             data.verdict in ['AFFORDABLE', 'CAUTION', 'STRAINED'] &&
+             (!('aiExplanation' in data) || (data.aiExplanation is string && data.aiExplanation.size() <= 2500));
+    }
+
+    function isValidForecastSnapshot(data) {
+      return data.horizonDays is int && data.horizonDays >= 1 && data.horizonDays <= 730 &&
+             data.baselineCash is number &&
+             data.projectedEndingCash is number &&
+             data.projectedIncome is number &&
+             data.projectedExpenses is number &&
+             data.scenarioMode in ['BEST', 'EXPECTED', 'ADVERSE'] &&
+             data.targetDateMillis is number && data.targetDateMillis > 0 &&
+             (!('assumptionsNote' in data) || (data.assumptionsNote is string && data.assumptionsNote.size() <= 300));
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'currencyCode', 'countryCode', 'timezoneId',
+                         'dateFormatPattern', 'onboardingDone', 'sampleDataActive',
+                         'healthWeightsVersion', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'currencyCode', 'countryCode', 'timezoneId',
+                         'dateFormatPattern', 'onboardingDone', 'sampleDataActive',
+                         'healthWeightsVersion', 'weightCashFlow', 'weightSavings',
+                         'weightDebt', 'weightSpending', 'weightObligations', 'weightProgress',
+                         'customCategories', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTimestamps(incoming()) &&
+                       isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp &&
+                       incoming().updatedAt <= request.time &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'currencyCode', 'countryCode', 'timezoneId',
+                         'dateFormatPattern', 'onboardingDone', 'sampleDataActive',
+                         'healthWeightsVersion', 'weightCashFlow', 'weightSavings',
+                         'weightDebt', 'weightSpending', 'weightObligations', 'weightProgress',
+                         'customCategories', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /accounts/{accountId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow create: if isOwner(userId) && isValidId(accountId) &&
+                         request.resource.data.keys().hasAll([
+                           'name', 'accountType', 'balance', 'currency', 'localeTag',
+                           'reconciledAtMillis', 'includeInAvailableCash', 'sampleRecord',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'name', 'accountType', 'institution', 'balance', 'currency', 'localeTag',
+                           'reconciledAtMillis', 'includeInAvailableCash', 'sampleRecord',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(request.resource.data) &&
+                         isValidAuditCreate(request.resource.data, userId) &&
+                         isValidAccount(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(accountId) &&
+                         isValidAccount(request.resource.data) &&
+                         isValidAuditOptional(request.resource.data, userId) &&
+                         isCreatedByPreserved(userId) &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedAt is timestamp &&
+                         request.resource.data.updatedAt <= request.time &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'name', 'accountType', 'institution', 'balance', 'currency', 'localeTag',
+                           'reconciledAtMillis', 'includeInAvailableCash', 'sampleRecord',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      match /transactions/{transactionId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(transactionId);
+        allow create: if isOwner(userId) && isValidId(transactionId) &&
+                         request.resource.data.keys().hasAll([
+                           'dateMillis', 'description', 'amount', 'currency', 'localeTag', 'txType',
+                           'category', 'accountId', 'source', 'recurring', 'essential',
+                           'sampleRecord', 'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'dateMillis', 'description', 'amount', 'currency', 'localeTag', 'txType',
+                           'category', 'accountId', 'destinationAccountId', 'referenceNumber',
+                           'source', 'notes', 'importBatchId', 'rawLine', 'recurring',
+                           'essential', 'sampleRecord', 'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(request.resource.data) &&
+                         isValidAuditCreate(request.resource.data, userId) &&
+                         isValidTransaction(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(transactionId) &&
+                         isValidTransaction(request.resource.data) &&
+                         isValidAuditOptional(request.resource.data, userId) &&
+                         isCreatedByPreserved(userId) &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedAt is timestamp &&
+                         request.resource.data.updatedAt <= request.time &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'dateMillis', 'description', 'amount', 'currency', 'localeTag', 'txType',
+                           'category', 'accountId', 'destinationAccountId', 'referenceNumber',
+                           'notes', 'recurring', 'essential',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(transactionId);
+      }
+
+      match /importBatches/{batchId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(batchId);
+        allow create: if isOwner(userId) && isValidId(batchId) &&
+                         incoming().keys().hasAll([
+                           'fileName', 'sourceFormat', 'totalRows', 'approvedCount',
+                           'skippedCount', 'duplicateCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'fileName', 'sourceFormat', 'totalRows', 'approvedCount',
+                           'skippedCount', 'duplicateCount', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidImportBatch(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(batchId);
+      }
+
+      match /incomeSources/{sourceId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(sourceId);
+        allow create: if isOwner(userId) && isValidId(sourceId) &&
+                         incoming().keys().hasAll([
+                           'name', 'incomeCategory', 'expectedAmount', 'frequency',
+                           'recurring', 'active', 'sampleRecord', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'incomeCategory', 'expectedAmount', 'frequency',
+                           'accountId', 'recurring', 'active', 'sampleRecord', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidIncomeSource(incoming());
+        allow update: if isOwner(userId) && isValidId(sourceId) &&
+                         isValidIncomeSource(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'incomeCategory', 'expectedAmount', 'frequency',
+                           'accountId', 'recurring', 'active', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(sourceId);
+      }
+
+      match /budgets/{budgetId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(budgetId);
+        allow create: if isOwner(userId) && isValidId(budgetId) &&
+                         request.resource.data.keys().hasAll([
+                           'category', 'limitAmount', 'currency', 'localeTag',
+                           'periodType', 'alertThresholdPct',
+                           'essential', 'sampleRecord', 'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'category', 'limitAmount', 'currency', 'localeTag',
+                           'periodType', 'alertThresholdPct',
+                           'essential', 'sampleRecord', 'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(request.resource.data) &&
+                         isValidAuditCreate(request.resource.data, userId) &&
+                         isValidBudget(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(budgetId) &&
+                         isValidBudget(request.resource.data) &&
+                         isValidAuditOptional(request.resource.data, userId) &&
+                         isCreatedByPreserved(userId) &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedAt is timestamp &&
+                         request.resource.data.updatedAt <= request.time &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'category', 'limitAmount', 'currency', 'localeTag',
+                           'periodType', 'alertThresholdPct', 'essential',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(budgetId);
+      }
+
+      match /savingsGoals/{goalId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+                         incoming().keys().hasAll([
+                           'title', 'goalType', 'targetAmount', 'currentAmount',
+                           'targetDateMillis', 'frequency', 'plannedContribution',
+                           'emergencyFund', 'sampleRecord', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'goalType', 'targetAmount', 'currentAmount',
+                           'targetDateMillis', 'frequency', 'plannedContribution',
+                           'emergencyFund', 'sampleRecord', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidSavingsGoal(incoming());
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+                         isValidSavingsGoal(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'goalType', 'targetAmount', 'currentAmount',
+                           'targetDateMillis', 'frequency', 'plannedContribution',
+                           'emergencyFund', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      match /obligations/{obligationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(obligationId);
+        allow create: if isOwner(userId) && isValidId(obligationId) &&
+                         incoming().keys().hasAll([
+                           'title', 'obligationType', 'amount', 'dueDateMillis',
+                           'frequency', 'essential', 'paid', 'sampleRecord', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'obligationType', 'amount', 'dueDateMillis',
+                           'frequency', 'essential', 'paid', 'accountId', 'sampleRecord',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidObligation(incoming());
+        allow update: if isOwner(userId) && isValidId(obligationId) &&
+                         isValidObligation(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'obligationType', 'amount', 'dueDateMillis',
+                           'frequency', 'essential', 'paid', 'accountId', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(obligationId);
+      }
+
+      match /debts/{debtId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(debtId);
+        allow create: if isOwner(userId) && isValidId(debtId) &&
+                         request.resource.data.keys().hasAll([
+                           'lender', 'debtType', 'originalPrincipal', 'outstandingPrincipal',
+                           'currency', 'localeTag',
+                           'annualInterestRate', 'interestMethod', 'repaymentFrequency',
+                           'repaymentAmount', 'feesAmount', 'startDateMillis', 'dueDateMillis',
+                           'durationMonths', 'verifiedTerms', 'status', 'sampleRecord',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         request.resource.data.keys().hasOnly([
+                           'lender', 'debtType', 'originalPrincipal', 'outstandingPrincipal',
+                           'currency', 'localeTag',
+                           'annualInterestRate', 'interestMethod', 'repaymentFrequency',
+                           'repaymentAmount', 'feesAmount', 'startDateMillis', 'dueDateMillis',
+                           'durationMonths', 'verifiedTerms', 'status', 'sampleRecord',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(request.resource.data) &&
+                         isValidAuditCreate(request.resource.data, userId) &&
+                         isValidDebt(request.resource.data);
+        allow update: if isOwner(userId) && isValidId(debtId) &&
+                         isValidDebt(request.resource.data) &&
+                         isValidAuditOptional(request.resource.data, userId) &&
+                         isCreatedByPreserved(userId) &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         request.resource.data.updatedAt is timestamp &&
+                         request.resource.data.updatedAt <= request.time &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                           'lender', 'debtType', 'outstandingPrincipal',
+                           'currency', 'localeTag',
+                           'annualInterestRate', 'interestMethod', 'repaymentFrequency',
+                           'repaymentAmount', 'feesAmount', 'dueDateMillis',
+                           'durationMonths', 'verifiedTerms', 'status',
+                           'createdBy', 'lastModifiedBy', 'revision',
+                           'lastModifiedAction', 'lastModifiedSummary', 'auditTrail', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(debtId);
+      }
+
+      match /simulations/{simulationId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(simulationId);
+        allow create: if isOwner(userId) && isValidId(simulationId) &&
+                         incoming().keys().hasAll([
+                           'title', 'templateType', 'assumptionsSummary',
+                           'primaryAmount', 'secondaryAmount', 'durationMonths', 'ratePct',
+                           'cashImpact', 'monthlySurplusDelta', 'newRunwayMonths', 'verdict',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'title', 'templateType', 'assumptionsSummary',
+                           'primaryAmount', 'secondaryAmount', 'durationMonths', 'ratePct',
+                           'cashImpact', 'monthlySurplusDelta', 'newRunwayMonths', 'verdict',
+                           'aiExplanation', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidSimulation(incoming());
+        allow update: if isOwner(userId) && isValidId(simulationId) &&
+                         isValidSimulation(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().updatedAt is timestamp &&
+                         incoming().updatedAt <= request.time &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'assumptionsSummary', 'primaryAmount', 'secondaryAmount',
+                           'durationMonths', 'ratePct', 'cashImpact', 'monthlySurplusDelta',
+                           'newRunwayMonths', 'verdict', 'aiExplanation', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(simulationId);
+      }
+
+      match /forecastSnapshots/{snapshotId} {
+        allow list: if isOwner(userId);
+        allow get: if isOwner(userId) && isValidId(snapshotId);
+        allow create: if isOwner(userId) && isValidId(snapshotId) &&
+                         incoming().keys().hasAll([
+                           'horizonDays', 'baselineCash', 'projectedEndingCash',
+                           'projectedIncome', 'projectedExpenses', 'scenarioMode',
+                           'targetDateMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'horizonDays', 'baselineCash', 'projectedEndingCash',
+                           'projectedIncome', 'projectedExpenses', 'scenarioMode',
+                           'targetDateMillis', 'assumptionsNote', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamps(incoming()) &&
+                         isValidForecastSnapshot(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(snapshotId);
+      }
+    }
+  }
+}
