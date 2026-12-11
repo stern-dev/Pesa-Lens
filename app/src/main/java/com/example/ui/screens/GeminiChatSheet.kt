@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,14 +32,19 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -56,6 +62,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,7 @@ import com.example.R
 import com.example.domain.ai.ChatMessage
 import com.example.domain.ai.ChatPersona
 import com.example.domain.ai.ChatbotUiState
+import com.example.domain.ai.VoiceSpeechLanguage
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassChromeDivider
 import com.example.ui.components.GlassFilterChip
@@ -70,6 +78,7 @@ import com.example.ui.components.GlassTextField
 import com.example.ui.components.GlassTonalButton
 import com.example.ui.components.KenyanFlagRibbon
 import com.example.ui.components.StatusBadge
+import com.example.ui.components.rememberAskAiVoiceController
 import com.example.ui.theme.PesaLensThemeTokens
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,6 +97,10 @@ fun GeminiChatSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val voiceController = rememberAskAiVoiceController(
+        currentDraft = draftText,
+        onDraftChange = { updated -> draftText = updated }
+    )
 
     LaunchedEffect(
         chatState.messages.size,
@@ -99,7 +112,10 @@ fun GeminiChatSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            voiceController.stopListening()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = glass.glassDialog,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -158,7 +174,10 @@ fun GeminiChatSheet(
                     }
                 }
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        voiceController.stopListening()
+                        onDismiss()
+                    },
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("chat_close_button")
@@ -328,13 +347,145 @@ fun GeminiChatSheet(
                 }
             }
 
+            AnimatedVisibility(visible = voiceController.isListening) {
+                val animatedRms by animateFloatAsState(
+                    targetValue = voiceController.rmsLevel.coerceIn(0.08f, 1f),
+                    label = "voiceRmsLevel"
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(glass.crimsonAccent.copy(alpha = 0.14f))
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .testTag("voice_listening_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = glass.crimsonAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "${stringResource(R.string.voice_listening_label)} (${voiceController.selectedLanguage.displayName})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = stringResource(R.string.voice_review_hint),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = voiceController::stopListening,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("voice_stop_button")
+                        ) {
+                            Text(stringResource(R.string.voice_stop_label))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { animatedRms },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = glass.crimsonAccent,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        strokeCap = StrokeCap.Round
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = !voiceController.errorMessage.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("voice_error_banner"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = voiceController.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (voiceController.permissionDeniedPermanently) {
+                        TextButton(
+                            onClick = voiceController::openAppSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("voice_open_settings_button")
+                        ) {
+                            Text(stringResource(R.string.voice_open_settings))
+                        }
+                    }
+                    IconButton(
+                        onClick = voiceController::dismissError,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Dismiss voice notice",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+
             GlassChromeDivider()
 
-            // Message Composer
+            // Speech Language Toggle (English / Kiswahili)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Voice:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                VoiceSpeechLanguage.entries.forEach { lang ->
+                    GlassFilterChip(
+                        selected = voiceController.selectedLanguage == lang,
+                        onClick = { voiceController.selectLanguage(lang) },
+                        label = {
+                            Text(
+                                text = "${lang.shortLabel} • ${lang.displayName}",
+                                maxLines = 1
+                            )
+                        },
+                        modifier = Modifier.testTag("voice_lang_${lang.shortLabel.lowercase()}")
+                    )
+                }
+            }
+
+            // Message Composer (Text + Voice Mic + Send)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -347,8 +498,36 @@ fun GeminiChatSheet(
                         .weight(1f)
                         .testTag("chat_message_input")
                 )
+                FilledTonalIconButton(
+                    onClick = voiceController::toggleMic,
+                    enabled = !chatState.isSending,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = if (voiceController.isListening) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        contentColor = if (voiceController.isListening) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        }
+                    ),
+                    modifier = Modifier
+                        .size(50.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("chat_mic_button")
+                ) {
+                    Icon(
+                        imageVector = if (voiceController.isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                        contentDescription = stringResource(
+                            if (voiceController.isListening) R.string.voice_mic_stop_cd else R.string.voice_mic_start_cd
+                        )
+                    )
+                }
                 FilledIconButton(
                     onClick = {
+                        voiceController.stopListening()
                         val toSend = draftText.trim()
                         if (toSend.isNotBlank()) {
                             draftText = ""

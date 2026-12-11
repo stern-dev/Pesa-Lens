@@ -47,4 +47,14 @@
     <string name="fx_edit_rate">Edit Rate</string>
     <string name="fx_record_transaction">Record Transaction</string>
     <string name="fx_attribution">Rates by Exchange Rate-API</string>
+    <string name="voice_mic_start_cd">Start voice dictation</string>
+    <string name="voice_mic_stop_cd">Stop voice dictation</string>
+    <string name="voice_lang_en">English</string>
+    <string name="voice_lang_sw">Kiswahili</string>
+    <string name="voice_listening_label">Listening…</string>
+    <string name="voice_stop_label">Stop</string>
+    <string name="voice_review_hint">Speak now — text appears below to review before sending</string>
+    <string name="voice_permission_denied_hint">Microphone permission is needed for voice input. You can still type below.</string>
+    <string name="voice_open_settings">Settings</string>
+    <string name="voice_service_unavailable">Speech recognition is unavailable on this device. Use your keyboard or type below.</string>
 </resources>
