@@ -89,6 +89,8 @@ import com.example.domain.engine.TransactionPrefill
 import com.example.domain.importparser.MpesaSmsSyncPreferences
 import com.example.domain.reminders.BillReminderConstants
 import com.example.domain.reminders.BillReminderScheduler
+import com.example.domain.reminders.GoalReminderConstants
+import com.example.domain.reminders.GoalReminderScheduler
 import com.example.ui.PesaLensUiState
 import com.example.ui.PesaLensViewModel
 import com.example.ui.components.AmbientGlassBackdrop
@@ -116,17 +118,21 @@ class MainActivity : ComponentActivity() {
     private val sharedSmsFlow = _sharedSmsFlow.asStateFlow()
     private val _openBillsTabFlow = MutableStateFlow(false)
     private val openBillsTabFlow = _openBillsTabFlow.asStateFlow()
+    private val _openGoalsTabFlow = MutableStateFlow(false)
+    private val openGoalsTabFlow = _openGoalsTabFlow.asStateFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         BillReminderScheduler.ensureNotificationChannel(this)
+        GoalReminderScheduler.ensureNotificationChannel(this)
         val themeStore = ThemePreferenceStore(applicationContext)
         captureIncomingIntents(intent)
 
         setContent {
             val sharedSms by sharedSmsFlow.collectAsStateWithLifecycle()
             val openBillsTab by openBillsTabFlow.collectAsStateWithLifecycle()
+            val openGoalsTab by openGoalsTabFlow.collectAsStateWithLifecycle()
             val themeMode by themeStore.themeMode.collectAsStateWithLifecycle()
             val systemInDark = isSystemInDarkTheme()
             val resolvedDarkTheme = ThemePreferenceResolver.resolveIsDarkTheme(themeMode, systemInDark)
@@ -153,6 +159,8 @@ class MainActivity : ComponentActivity() {
                         onConsumeSharedSms = { _sharedSmsFlow.value = null },
                         openBillsTab = openBillsTab,
                         onConsumeOpenBillsTab = { _openBillsTabFlow.value = false },
+                        openGoalsTab = openGoalsTab,
+                        onConsumeOpenGoalsTab = { _openGoalsTabFlow.value = false },
                         themeMode = themeMode,
                         resolvedDarkTheme = resolvedDarkTheme,
                         onSelectThemeMode = themeStore::setThemeMode
@@ -178,6 +186,9 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra(BillReminderConstants.EXTRA_OPEN_BILLS_TAB, false) == true) {
             _openBillsTabFlow.value = true
         }
+        if (intent?.getBooleanExtra(GoalReminderConstants.EXTRA_OPEN_GOALS_TAB, false) == true) {
+            _openGoalsTabFlow.value = true
+        }
     }
 }
 
@@ -200,6 +211,8 @@ fun AppNavigation(
     onConsumeSharedSms: () -> Unit = {},
     openBillsTab: Boolean = false,
     onConsumeOpenBillsTab: () -> Unit = {},
+    openGoalsTab: Boolean = false,
+    onConsumeOpenGoalsTab: () -> Unit = {},
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     resolvedDarkTheme: Boolean = true,
     onSelectThemeMode: (AppThemeMode) -> Unit = {}
@@ -229,6 +242,8 @@ fun AppNavigation(
         onConsumeSharedSms = onConsumeSharedSms,
         openBillsTab = openBillsTab,
         onConsumeOpenBillsTab = onConsumeOpenBillsTab,
+        openGoalsTab = openGoalsTab,
+        onConsumeOpenGoalsTab = onConsumeOpenGoalsTab,
         themeMode = themeMode,
         resolvedDarkTheme = resolvedDarkTheme,
         onSelectThemeMode = onSelectThemeMode
@@ -243,6 +258,8 @@ private fun PesaLensWorkspace(
     onConsumeSharedSms: () -> Unit,
     openBillsTab: Boolean,
     onConsumeOpenBillsTab: () -> Unit,
+    openGoalsTab: Boolean,
+    onConsumeOpenGoalsTab: () -> Unit,
     themeMode: AppThemeMode,
     resolvedDarkTheme: Boolean,
     onSelectThemeMode: (AppThemeMode) -> Unit
@@ -281,6 +298,16 @@ private fun PesaLensWorkspace(
             BillReminderScheduler.rescheduleAll(
                 context = context,
                 obligations = readySnapshot.obligations,
+                timezoneId = readySnapshot.locale.timezoneId
+            )
+        }
+    }
+
+    LaunchedEffect(readySnapshot?.savingsGoals, readySnapshot?.locale?.timezoneId) {
+        if (readySnapshot != null) {
+            GoalReminderScheduler.rescheduleAll(
+                context = context,
+                goals = readySnapshot.savingsGoals,
                 timezoneId = readySnapshot.locale.timezoneId
             )
         }
@@ -332,6 +359,14 @@ private fun PesaLensWorkspace(
             planningSubTab = 2
             currentTab = PesaLensTab.PLANNING
             onConsumeOpenBillsTab()
+        }
+    }
+
+    LaunchedEffect(openGoalsTab) {
+        if (openGoalsTab) {
+            planningSubTab = 1
+            currentTab = PesaLensTab.PLANNING
+            onConsumeOpenGoalsTab()
         }
     }
 
@@ -568,7 +603,20 @@ private fun PesaLensWorkspace(
                                         onRecordFxTransaction = { prefill ->
                                             txPrefill = prefill
                                             showAddTxDialog = true
-                                        }
+                                        },
+                                        onToggleGoalReminder = { goal, enable ->
+                                            viewModel.toggleGoalReminder(goal.id, enable)
+                                        },
+                                        onUpdateGoalMilestones = { goal, milestones, enabled, daysBefore, hour ->
+                                            viewModel.updateGoalMilestonesAndReminder(
+                                                goalId = goal.id,
+                                                milestones = milestones,
+                                                reminderEnabled = enabled,
+                                                reminderDaysBefore = daysBefore,
+                                                reminderHour = hour
+                                            )
+                                        },
+                                        onShowMessage = viewModel::showMessage
                                     )
 
                                     PesaLensTab.MONEY_HUB -> MoneyHubScreen(
@@ -707,7 +755,19 @@ private fun PesaLensWorkspace(
                                         onRecordDebtPayment = { debt, amt, accId ->
                                             viewModel.recordDebtPayment(debt, amt, accId, s.locale.currencyCode)
                                         },
-                                        onDeleteRecord = viewModel::deleteRecord
+                                        onDeleteRecord = viewModel::deleteRecord,
+                                        onToggleGoalReminder = { goal, enable ->
+                                            viewModel.toggleGoalReminder(goal.id, enable)
+                                        },
+                                        onUpdateGoalMilestones = { goal, milestones, enabled, daysBefore, hour ->
+                                            viewModel.updateGoalMilestonesAndReminder(
+                                                goalId = goal.id,
+                                                milestones = milestones,
+                                                reminderEnabled = enabled,
+                                                reminderDaysBefore = daysBefore,
+                                                reminderHour = hour
+                                            )
+                                        }
                                     )
 
                                     PesaLensTab.INSIGHTS -> InsightsAndHealthScreen(

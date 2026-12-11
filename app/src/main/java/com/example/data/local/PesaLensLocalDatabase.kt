@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SavedSimulationEntity::class,
         ForecastSnapshotEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PesaLensLocalDatabase : RoomDatabase() {
@@ -42,6 +42,16 @@ abstract class PesaLensLocalDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN milestonesJson TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN reminderEnabled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN reminderDaysBefore INTEGER NOT NULL DEFAULT 3")
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN reminderHour INTEGER NOT NULL DEFAULT 9")
+                db.execSQL("ALTER TABLE savings_goals ADD COLUMN lastNotifiedTargetMillis INTEGER")
+            }
+        }
+
         @Volatile
         private var INSTANCE: PesaLensLocalDatabase? = null
 
@@ -52,7 +62,7 @@ abstract class PesaLensLocalDatabase : RoomDatabase() {
                     PesaLensLocalDatabase::class.java,
                     "pesalens_offline.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

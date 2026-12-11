@@ -17,10 +17,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -31,6 +34,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -48,21 +52,26 @@ import com.example.data.model.BudgetPeriod
 import com.example.data.model.BudgetPlan
 import com.example.data.model.DebtAccount
 import com.example.data.model.DebtStatus
+import com.example.data.model.GoalMilestone
 import com.example.data.model.SavingsGoal
 import com.example.data.model.UpcomingObligation
 import com.example.domain.engine.CompoundProjectionEngine
 import com.example.domain.engine.CompoundProjectionInput
 import com.example.domain.engine.CompoundProjectionResult
 import com.example.domain.engine.DebtAndForecastEngine
+import com.example.domain.engine.GoalMilestoneEngine
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.engine.MilestoneUrgency
 import com.example.domain.engine.RecurringBillFilter
 import com.example.domain.engine.RecurringBillPreset
 import com.example.domain.reminders.BillReminderScheduler
+import com.example.domain.reminders.GoalReminderScheduler
 import com.example.ui.PesaLensUiState
 import com.example.ui.components.CompoundScheduleGranularity
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassChromeDivider
+import com.example.ui.components.GoalMilestonesSheet
 import com.example.ui.components.MoneyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
@@ -96,7 +105,9 @@ fun PlanningAndDebtScreen(
     onAddDebt: (DebtAccount) -> Unit,
     onUpdateDebt: (DebtAccount) -> Unit,
     onRecordDebtPayment: (DebtAccount, Double, String) -> Unit,
-    onDeleteRecord: (String, String, String) -> Unit
+    onDeleteRecord: (String, String, String) -> Unit,
+    onToggleGoalReminder: (SavingsGoal, Boolean) -> Unit = { _, _ -> },
+    onUpdateGoalMilestones: (SavingsGoal, List<GoalMilestone>, Boolean, Int, Int) -> Unit = { _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(initialSubTab.coerceIn(0, 3)) }
@@ -117,6 +128,7 @@ fun PlanningAndDebtScreen(
     var editingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var prefillGoal by remember { mutableStateOf<SavingsGoal?>(null) }
     var contributingGoal by remember { mutableStateOf<SavingsGoal?>(null) }
+    var milestoneTargetGoalId by remember { mutableStateOf<String?>(null) }
     var compoundInput by remember { mutableStateOf(CompoundProjectionInput()) }
     val compoundResult by remember { derivedStateOf { CompoundProjectionEngine.calculate(compoundInput) } }
     var compoundGranularity by remember { mutableStateOf(CompoundScheduleGranularity.MONTHLY) }
@@ -314,6 +326,15 @@ fun PlanningAndDebtScreen(
                         )
                     }
                     items(state.summary.goalProjections, key = { it.goal.id }) { g ->
+                        val nextTarget = remember(
+                            g.goal.milestones,
+                            g.goal.currentAmount,
+                            g.goal.targetAmount,
+                            g.goal.targetDateMillis,
+                            state.locale.timezoneId
+                        ) {
+                            GoalMilestoneEngine.nextActiveTarget(g.goal, timezoneId = state.locale.timezoneId)
+                        }
                         EditorialCard {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -328,11 +349,45 @@ fun PlanningAndDebtScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                StatusBadge(
-                                    text = if (g.onTrack) "On Track" else "Behind",
-                                    containerColor = if (g.onTrack) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
-                                    contentColor = if (g.onTrack) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    StatusBadge(
+                                        text = if (g.onTrack) "On Track" else "Behind",
+                                        containerColor = if (g.onTrack) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                                        contentColor = if (g.onTrack) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            val enable = !g.goal.reminderEnabled
+                                            if (enable && !hasNotificationPermission) {
+                                                requestNotificationPermission()
+                                            }
+                                            onToggleGoalReminder(g.goal, enable)
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (g.goal.reminderEnabled) {
+                                                Icons.Rounded.NotificationsActive
+                                            } else {
+                                                Icons.Outlined.Notifications
+                                            },
+                                            contentDescription = if (g.goal.reminderEnabled) {
+                                                "Disable milestone alerts"
+                                            } else {
+                                                "Enable milestone alerts"
+                                            },
+                                            tint = if (g.goal.reminderEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                             Spacer(Modifier.height(8.dp))
                             LinearProgressIndicator(
@@ -341,6 +396,34 @@ fun PlanningAndDebtScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             )
+                            if (nextTarget != null) {
+                                Spacer(Modifier.height(6.dp))
+                                val badgeColors = when (nextTarget.urgency) {
+                                    MilestoneUrgency.REACHED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                                    MilestoneUrgency.OVERDUE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                                    MilestoneUrgency.DUE_TODAY,
+                                    MilestoneUrgency.DUE_SOON -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+                                    MilestoneUrgency.UPCOMING -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${nextTarget.label} • ${LocaleFormatter.formatCompactMoney(nextTarget.targetAmount, cur)} by ${LocaleFormatter.formatDate(nextTarget.deadlineMillis, state.locale.dateFormatPattern, state.locale.timezoneId)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    StatusBadge(
+                                        text = nextTarget.countdownLabel,
+                                        containerColor = badgeColors.first,
+                                        contentColor = badgeColors.second
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(6.dp))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -353,6 +436,11 @@ fun PlanningAndDebtScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton(onClick = { milestoneTargetGoalId = g.goal.id }) {
+                                        Icon(Icons.Rounded.Flag, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(3.dp))
+                                        Text("Milestones")
+                                    }
                                     TextButton(onClick = { contributingGoal = g.goal }) { Text("+ Top Up") }
                                     IconButton(onClick = {
                                         editingGoal = g.goal
@@ -638,6 +726,44 @@ fun PlanningAndDebtScreen(
             currencyCode = cur,
             onDismiss = { contributingGoal = null },
             onContribute = onContributeGoal
+        )
+    }
+
+    val milestoneGoal = milestoneTargetGoalId?.let { id ->
+        state.savingsGoals.firstOrNull { it.id == id }
+    }
+    if (milestoneGoal != null) {
+        GoalMilestonesSheet(
+            goal = milestoneGoal,
+            currencyCode = cur,
+            datePattern = state.locale.dateFormatPattern,
+            timezoneId = state.locale.timezoneId,
+            hasNotificationPermission = hasNotificationPermission,
+            onRequestNotificationPermission = requestNotificationPermission,
+            onSendTestReminder = { previewGoal ->
+                if (!hasNotificationPermission) {
+                    requestNotificationPermission()
+                } else {
+                    val posted = GoalReminderScheduler.postNotificationNow(
+                        context = context,
+                        goal = previewGoal,
+                        currencyCode = cur,
+                        datePattern = state.locale.dateFormatPattern,
+                        timezoneId = state.locale.timezoneId
+                    )
+                    onShowMessage(
+                        if (posted != null) {
+                            "Sent local milestone preview for '${previewGoal.title}'"
+                        } else {
+                            "Goal is already 100% funded — no pending deadline alert."
+                        }
+                    )
+                }
+            },
+            onDismiss = { milestoneTargetGoalId = null },
+            onSave = { milestones, enabled, daysBefore, hour ->
+                onUpdateGoalMilestones(milestoneGoal, milestones, enabled, daysBefore, hour)
+            }
         )
     }
 

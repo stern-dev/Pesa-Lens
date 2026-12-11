@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,10 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -45,6 +49,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -57,8 +62,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,21 +74,27 @@ import com.example.R
 import com.example.data.model.ContributionFrequency
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
+import com.example.data.model.GoalMilestone
 import com.example.data.model.SavingsGoal
 import com.example.domain.engine.BudgetAlertSummary
 import com.example.domain.engine.DashboardPeriod
 import com.example.domain.engine.EastAfricanCurrency
 import com.example.domain.engine.FinancialAnalyticsEngine
 import com.example.domain.engine.FxRatesSnapshot
+import com.example.domain.engine.GoalMilestoneEngine
+import com.example.domain.engine.GoalProjectionItem
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.engine.MilestoneUrgency
 import com.example.domain.engine.SavingsGoalsDashboardSummary
 import com.example.domain.engine.TransactionPrefill
+import com.example.domain.reminders.GoalReminderScheduler
 import com.example.ui.PesaLensUiState
 import com.example.ui.components.CashFlowBarChart
 import com.example.ui.components.EastAfricanCurrencyConverterCard
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassFilterChip
 import com.example.ui.components.GlassOutlinedButton
+import com.example.ui.components.GoalMilestonesSheet
 import com.example.ui.components.MoneyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
@@ -109,10 +122,15 @@ fun PulseScreen(
     onRefreshFxRates: () -> Unit = {},
     onSetCustomFxRate: (EastAfricanCurrency, EastAfricanCurrency, Double) -> Unit = { _, _, _ -> },
     onResetCustomFxRate: (EastAfricanCurrency, EastAfricanCurrency) -> Unit = { _, _ -> },
-    onRecordFxTransaction: (TransactionPrefill) -> Unit = {}
+    onRecordFxTransaction: (TransactionPrefill) -> Unit = {},
+    onToggleGoalReminder: (SavingsGoal, Boolean) -> Unit = { _, _ -> },
+    onUpdateGoalMilestones: (SavingsGoal, List<GoalMilestone>, Boolean, Int, Int) -> Unit = { _, _, _, _, _ -> },
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val cur = state.locale.currencyCode
     val summary = state.summary
+    val (hasNotificationPermission, requestNotificationPermission) = rememberNotificationPermissionState()
     val budgetAlertSummary = remember(summary.budgetStatuses) {
         FinancialAnalyticsEngine.evaluateBudgetAlerts(summary.budgetStatuses)
     }
@@ -124,6 +142,7 @@ fun PulseScreen(
     var showFormulaDetails by remember { mutableStateOf(false) }
     var showCustomRangePicker by remember { mutableStateOf(false) }
     var topUpTargetGoal by remember { mutableStateOf<SavingsGoal?>(null) }
+    var milestoneTargetGoalId by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -369,9 +388,14 @@ fun PulseScreen(
             )
             SavingsGoalTrackingCard(
                 savingsSummary = savingsGoalsSummary,
+                goalProjections = summary.goalProjections,
                 currencyCode = cur,
                 datePattern = state.locale.dateFormatPattern,
                 timezoneId = state.locale.timezoneId,
+                hasNotificationPermission = hasNotificationPermission,
+                onRequestNotificationPermission = requestNotificationPermission,
+                onToggleReminder = onToggleGoalReminder,
+                onOpenMilestones = { goal -> milestoneTargetGoalId = goal.id },
                 onQuickTopUp = { goal -> topUpTargetGoal = goal },
                 onOpenGoals = onOpenGoals
             )
@@ -584,6 +608,44 @@ fun PulseScreen(
             onContribute = onContributeGoal
         )
     }
+
+    val milestoneGoal = milestoneTargetGoalId?.let { id ->
+        state.savingsGoals.firstOrNull { it.id == id }
+    }
+    if (milestoneGoal != null) {
+        GoalMilestonesSheet(
+            goal = milestoneGoal,
+            currencyCode = cur,
+            datePattern = state.locale.dateFormatPattern,
+            timezoneId = state.locale.timezoneId,
+            hasNotificationPermission = hasNotificationPermission,
+            onRequestNotificationPermission = requestNotificationPermission,
+            onSendTestReminder = { previewGoal ->
+                if (!hasNotificationPermission) {
+                    requestNotificationPermission()
+                } else {
+                    val posted = GoalReminderScheduler.postNotificationNow(
+                        context = context,
+                        goal = previewGoal,
+                        currencyCode = cur,
+                        datePattern = state.locale.dateFormatPattern,
+                        timezoneId = state.locale.timezoneId
+                    )
+                    onShowMessage(
+                        if (posted != null) {
+                            "Sent local milestone preview for '${previewGoal.title}'"
+                        } else {
+                            "Goal is already 100% funded — no pending deadline alert."
+                        }
+                    )
+                }
+            },
+            onDismiss = { milestoneTargetGoalId = null },
+            onSave = { milestones, enabled, daysBefore, hour ->
+                onUpdateGoalMilestones(milestoneGoal, milestones, enabled, daysBefore, hour)
+            }
+        )
+    }
 }
 
 @Composable
@@ -794,9 +856,14 @@ private fun QuickBudgetAlertBanner(
 @Composable
 private fun SavingsGoalTrackingCard(
     savingsSummary: SavingsGoalsDashboardSummary?,
+    goalProjections: List<GoalProjectionItem>,
     currencyCode: String,
     datePattern: String,
     timezoneId: String,
+    hasNotificationPermission: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onToggleReminder: (SavingsGoal, Boolean) -> Unit,
+    onOpenMilestones: (SavingsGoal) -> Unit,
     onQuickTopUp: (SavingsGoal) -> Unit,
     onOpenGoals: () -> Unit
 ) {
@@ -924,103 +991,302 @@ private fun SavingsGoalTrackingCard(
 
         Spacer(Modifier.height(14.dp))
 
-        // 2. Featured Goal Spotlight
-        val featured = savingsSummary.featuredGoal
-        val featuredCompleted = featured.remainingAmount <= 0.0 && featured.goal.targetAmount > 0.0
-        val paceStatusLabel = when {
-            featuredCompleted -> "Reached"
-            featured.onTrack -> "On Track"
-            featured.projectedMonthsToComplete == null -> "Set Pace"
-            else -> "Needs Boost"
+        // 2. Individual Cards for Every Active Goal (fall back to all goals if all are completed)
+        val activeGoals = remember(goalProjections) {
+            val active = goalProjections.filter {
+                it.goal.targetAmount <= 0.0 || it.goal.currentAmount + 0.005 < it.goal.targetAmount
+            }
+            active.ifEmpty { goalProjections }
         }
-        val paceBg = when {
-            featuredCompleted || featured.onTrack -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-            featured.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
-            else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f)
-        }
-        val paceFg = when {
-            featuredCompleted || featured.onTrack -> MaterialTheme.colorScheme.onPrimaryContainer
-            featured.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.onSecondaryContainer
-            else -> MaterialTheme.colorScheme.onTertiaryContainer
+        val completedOtherCount = (goalProjections.size - activeGoals.size).coerceAtLeast(0)
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            activeGoals.forEach { projection ->
+                DashboardGoalCard(
+                    projection = projection,
+                    currencyCode = currencyCode,
+                    datePattern = datePattern,
+                    timezoneId = timezoneId,
+                    onToggleReminder = { enable ->
+                        if (enable && !hasNotificationPermission) {
+                            onRequestNotificationPermission()
+                        }
+                        onToggleReminder(projection.goal, enable)
+                    },
+                    onOpenMilestones = { onOpenMilestones(projection.goal) },
+                    onQuickTopUp = { onQuickTopUp(projection.goal) }
+                )
+            }
         }
 
-        Column(
+        if (completedOtherCount > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "+$completedOtherCount completed ${if (completedOtherCount == 1) "goal" else "goals"} archived in Goals",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(10.dp))
+        GlassOutlinedButton(
+            onClick = onOpenGoals,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.small)
-                .background(glass.glassChip)
-                .border(BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.55f)), MaterialTheme.shapes.small)
-                .padding(12.dp)
+                .minimumInteractiveComponentSize()
+                .testTag("savings_goal_open_goals_button")
         ) {
+            Text(stringResource(R.string.savings_tracker_all_goals), maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DashboardGoalCard(
+    projection: GoalProjectionItem,
+    currencyCode: String,
+    datePattern: String,
+    timezoneId: String,
+    onToggleReminder: (Boolean) -> Unit,
+    onOpenMilestones: () -> Unit,
+    onQuickTopUp: () -> Unit
+) {
+    val glass = PesaLensThemeTokens.glass
+    val goal = projection.goal
+    val completed = projection.remainingAmount <= 0.0 && goal.targetAmount > 0.0
+    val evaluatedMilestones = remember(goal.milestones, goal.currentAmount, goal.targetAmount, timezoneId) {
+        GoalMilestoneEngine.evaluateMilestones(goal = goal, timezoneId = timezoneId)
+    }
+    val nextTarget = remember(goal.milestones, goal.currentAmount, goal.targetAmount, goal.targetDateMillis, timezoneId) {
+        GoalMilestoneEngine.nextActiveTarget(goal = goal, timezoneId = timezoneId)
+    }
+
+    val paceStatusLabel = when {
+        completed -> "Reached"
+        projection.onTrack -> "On Track"
+        projection.projectedMonthsToComplete == null -> "Set Pace"
+        else -> "Needs Boost"
+    }
+    val paceBg = when {
+        completed || projection.onTrack -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+        projection.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+        else -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.88f)
+    }
+    val paceFg = when {
+        completed || projection.onTrack -> MaterialTheme.colorScheme.onPrimaryContainer
+        projection.projectedMonthsToComplete == null -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onTertiaryContainer
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(glass.glassChip)
+            .border(BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.55f)), MaterialTheme.shapes.small)
+            .padding(12.dp)
+            .testTag("dashboard_goal_card_${goal.id}")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = goal.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = goal.resolvedType.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = featured.goal.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Featured • ${featured.goal.resolvedType.label}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
                 StatusBadge(
                     text = paceStatusLabel,
                     containerColor = paceBg,
                     contentColor = paceFg
                 )
+                IconButton(
+                    onClick = { onToggleReminder(!goal.reminderEnabled) },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("goal_bell_toggle_${goal.id}")
+                ) {
+                    Icon(
+                        imageVector = if (goal.reminderEnabled) {
+                            Icons.Rounded.NotificationsActive
+                        } else {
+                            Icons.Outlined.Notifications
+                        },
+                        contentDescription = stringResource(
+                            if (goal.reminderEnabled) {
+                                R.string.goal_milestone_reminder_on_cd
+                            } else {
+                                R.string.goal_milestone_reminder_off_cd
+                            }
+                        ),
+                        tint = if (goal.reminderEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
+        }
 
-            Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MoneyAmountText(
+                formatted = LocaleFormatter.formatMoney(goal.currentAmount, currencyCode),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "of ${LocaleFormatter.formatMoney(goal.targetAmount, currencyCode)} (${projection.progressPct.roundToInt()}%)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+        val animatedProgress by animateFloatAsState(
+            targetValue = (projection.progressPct / 100.0).toFloat().coerceIn(0f, 1f),
+            label = "goalCardProgress_${goal.id}"
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            LinearProgressIndicator(
+                progress = { animatedProgress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("savings_goal_progress_${goal.id}"),
+                color = if (completed || projection.onTrack) glass.positive else glass.goldAccent,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                strokeCap = StrokeCap.Round
+            )
+            if (evaluatedMilestones.isNotEmpty() && goal.targetAmount > 0.0) {
+                val reachedDotColor = MaterialTheme.colorScheme.onPrimary
+                val pendingDotColor = MaterialTheme.colorScheme.onSurface
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    evaluatedMilestones.forEach { em ->
+                        val fraction = (em.milestone.targetAmount / goal.targetAmount).toFloat().coerceIn(0.03f, 0.97f)
+                        val cx = size.width * fraction
+                        drawCircle(
+                            color = if (em.reached) reachedDotColor else pendingDotColor,
+                            radius = 3.2.dp.toPx(),
+                            center = Offset(cx, size.height / 2f)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        if (nextTarget != null) {
+            val (badgeBg, badgeFg) = milestoneUrgencyColors(nextTarget.urgency)
+            val dueStr = LocaleFormatter.formatDate(nextTarget.deadlineMillis, datePattern, timezoneId)
+            val targetAmtStr = LocaleFormatter.formatCompactMoney(nextTarget.targetAmount, currencyCode)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MoneyAmountText(
-                    formatted = LocaleFormatter.formatMoney(featured.goal.currentAmount, currencyCode),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "of ${LocaleFormatter.formatMoney(featured.goal.targetAmount, currencyCode)} (${featured.progressPct.roundToInt()}%)",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Flag,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "${nextTarget.label}: $targetAmtStr • Due $dueStr",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                StatusBadge(
+                    text = nextTarget.countdownLabel,
+                    containerColor = badgeBg,
+                    contentColor = badgeFg,
+                    modifier = Modifier.testTag("goal_countdown_badge_${goal.id}")
                 )
             }
-
-            Spacer(Modifier.height(6.dp))
-            val animatedFeatured by animateFloatAsState(
-                targetValue = (featured.progressPct / 100.0).toFloat().coerceIn(0f, 1f),
-                label = "featuredGoalProgress"
+        } else {
+            val targetDateText = LocaleFormatter.formatDate(goal.targetDateMillis, datePattern, timezoneId)
+            Text(
+                text = "Goal reached • Target $targetDateText",
+                style = MaterialTheme.typography.labelSmall,
+                color = glass.positive
             )
-            LinearProgressIndicator(
-                progress = { animatedFeatured },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(7.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .testTag("savings_goal_featured_progress"),
-                color = if (featuredCompleted || featured.onTrack) glass.positive else glass.goldAccent,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                strokeCap = StrokeCap.Round
-            )
+        }
 
+        if (evaluatedMilestones.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            val targetDateText = LocaleFormatter.formatDate(featured.goal.targetDateMillis, datePattern, timezoneId)
-            val freqUnit = if (featured.goal.resolvedFrequency == ContributionFrequency.WEEKLY) "wk" else "mo"
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                evaluatedMilestones.take(4).forEach { em ->
+                    val (chipBg, chipFg) = milestoneUrgencyColors(em.urgency)
+                    Surface(
+                        color = chipBg.copy(alpha = 0.65f),
+                        contentColor = chipFg,
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = if (em.reached) {
+                                "${em.milestone.title} ✓"
+                            } else {
+                                "${em.milestone.title} • ${em.countdownLabel}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        } else {
+            val targetDateText = LocaleFormatter.formatDate(goal.targetDateMillis, datePattern, timezoneId)
+            val freqUnit = if (goal.resolvedFrequency == ContributionFrequency.WEEKLY) "wk" else "mo"
             val etaCaption = when {
-                featuredCompleted -> "Target reached • Due $targetDateText"
-                featured.projectedMonthsToComplete != null ->
-                    "~${featured.projectedMonthsToComplete} mo ETA at ${LocaleFormatter.formatCompactMoney(featured.goal.plannedContribution, currencyCode)}/$freqUnit • Target $targetDateText"
-                else -> "${LocaleFormatter.formatMoney(featured.remainingAmount, currencyCode)} to go • Target $targetDateText"
+                completed -> "Target reached • Due $targetDateText"
+                projection.projectedMonthsToComplete != null ->
+                    "~${projection.projectedMonthsToComplete} mo ETA at ${LocaleFormatter.formatCompactMoney(goal.plannedContribution, currencyCode)}/$freqUnit"
+                else -> "${LocaleFormatter.formatMoney(projection.remainingAmount, currencyCode)} to go"
             }
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = etaCaption,
                 style = MaterialTheme.typography.labelSmall,
@@ -1028,55 +1294,50 @@ private fun SavingsGoalTrackingCard(
             )
         }
 
-        if (savingsSummary.goalCount > 1) {
-            Spacer(Modifier.height(8.dp))
-            val remainingOther = savingsSummary.goalCount - 1
-            val completedSuffix = if (savingsSummary.completedCount > 0) {
-                " • ${savingsSummary.completedCount} completed"
-            } else {
-                ""
-            }
-            Text(
-                text = "+$remainingOther more ${if (remainingOther == 1) "goal" else "goals"} tracked$completedSuffix",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Button(
-                onClick = { onQuickTopUp(featured.goal) },
+            GlassOutlinedButton(
+                onClick = onOpenMilestones,
                 modifier = Modifier
                     .weight(1f)
                     .minimumInteractiveComponentSize()
-                    .testTag("savings_goal_quick_top_up_button")
+                    .testTag("goal_milestones_button_${goal.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Flag,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(stringResource(R.string.goal_milestones_button), maxLines = 1)
+            }
+            Button(
+                onClick = onQuickTopUp,
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .testTag("goal_top_up_button_${goal.id}")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.savings_tracker_quick_top_up), maxLines = 1)
             }
-            GlassOutlinedButton(
-                onClick = onOpenGoals,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("savings_goal_open_goals_button")
-            ) {
-                Text(stringResource(R.string.savings_tracker_all_goals), maxLines = 1)
-                Spacer(Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
         }
     }
+}
+
+@Composable
+private fun milestoneUrgencyColors(urgency: MilestoneUrgency): Pair<Color, Color> = when (urgency) {
+    MilestoneUrgency.REACHED -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+    MilestoneUrgency.OVERDUE -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+    MilestoneUrgency.DUE_TODAY,
+    MilestoneUrgency.DUE_SOON -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
+    MilestoneUrgency.UPCOMING -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
 }

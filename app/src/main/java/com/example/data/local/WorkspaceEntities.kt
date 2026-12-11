@@ -9,6 +9,7 @@ import com.example.data.model.DebtAccount
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
 import com.example.data.model.ForecastSnapshot
+import com.example.data.model.GoalMilestone
 import com.example.data.model.ImportBatch
 import com.example.data.model.IncomeSource
 import com.example.data.model.SavedSimulation
@@ -74,6 +75,45 @@ object LocalJsonCodec {
                             revision = obj.optInt("revision", 1)
                         )
                     )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeGoalMilestones(milestones: List<GoalMilestone>): String {
+        val arr = JSONArray()
+        milestones.forEach { m ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", m.id)
+                    put("title", m.title)
+                    put("targetAmount", m.targetAmount)
+                    put("deadlineMillis", m.deadlineMillis)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decodeGoalMilestones(raw: String?): List<GoalMilestone> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val target = obj.optDouble("targetAmount", 0.0)
+                    val deadline = obj.optLong("deadlineMillis", 0L)
+                    if (target > 0.0 && deadline > 0L) {
+                        add(
+                            GoalMilestone(
+                                id = obj.optString("id"),
+                                title = obj.optString("title"),
+                                targetAmount = target,
+                                deadlineMillis = deadline
+                            )
+                        )
+                    }
                 }
             }
         }.getOrDefault(emptyList())
@@ -333,6 +373,11 @@ data class SavingsGoalEntity(
     val frequency: String,
     val plannedContribution: Double,
     val emergencyFund: Boolean,
+    val milestonesJson: String = "[]",
+    val reminderEnabled: Boolean = false,
+    val reminderDaysBefore: Int = 3,
+    val reminderHour: Int = 9,
+    val lastNotifiedTargetMillis: Long? = null,
     val sampleRecord: Boolean,
     val createdAtMillis: Long,
     val updatedAtMillis: Long
@@ -347,6 +392,11 @@ data class SavingsGoalEntity(
         frequency = frequency,
         plannedContribution = plannedContribution,
         emergencyFund = emergencyFund,
+        milestones = LocalJsonCodec.decodeGoalMilestones(milestonesJson),
+        reminderEnabled = reminderEnabled,
+        reminderDaysBefore = reminderDaysBefore,
+        reminderHour = reminderHour,
+        lastNotifiedTargetMillis = lastNotifiedTargetMillis,
         sampleRecord = sampleRecord,
         createdAt = createdAtMillis,
         updatedAt = updatedAtMillis

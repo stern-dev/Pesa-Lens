@@ -57,4 +57,9 @@
     <string name="voice_permission_denied_hint">Microphone permission is needed for voice input. You can still type below.</string>
     <string name="voice_open_settings">Settings</string>
     <string name="voice_service_unavailable">Speech recognition is unavailable on this device. Use your keyboard or type below.</string>
+    <string name="goal_reminder_channel_name">Savings Goal Milestones</string>
+    <string name="goal_reminder_channel_desc">Local alerts ahead of savings goal milestone checkpoints and target deadlines.</string>
+    <string name="goal_milestones_button">Milestones</string>
+    <string name="goal_milestone_reminder_on_cd">Pause milestone reminders</string>
+    <string name="goal_milestone_reminder_off_cd">Enable milestone reminders</string>
 </resources>

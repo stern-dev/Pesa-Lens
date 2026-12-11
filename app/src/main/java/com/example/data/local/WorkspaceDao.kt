@@ -102,6 +102,9 @@ interface WorkspaceDao {
     @Query("SELECT * FROM savings_goals")
     fun observeSavingsGoals(): Flow<List<SavingsGoalEntity>>
 
+    @Query("SELECT * FROM savings_goals ORDER BY targetDateMillis ASC")
+    suspend fun getSavingsGoalsOnce(): List<SavingsGoalEntity>
+
     @Query("SELECT * FROM savings_goals WHERE id = :id LIMIT 1")
     suspend fun getSavingsGoal(id: String): SavingsGoalEntity?
 

@@ -581,6 +581,14 @@ data class BudgetPlan(
 }
 
 @Keep
+data class GoalMilestone(
+    val id: String = "",
+    val title: String = "",
+    val targetAmount: Double = 0.0,
+    val deadlineMillis: Long = 0L
+)
+
+@Keep
 data class SavingsGoal(
     val id: String = "",
     val title: String = "",
@@ -591,6 +599,11 @@ data class SavingsGoal(
     val frequency: String = ContributionFrequency.MONTHLY.name,
     val plannedContribution: Double = 0.0,
     val emergencyFund: Boolean = false,
+    val milestones: List<GoalMilestone> = emptyList(),
+    val reminderEnabled: Boolean = false,
+    val reminderDaysBefore: Int = 3,
+    val reminderHour: Int = 9,
+    val lastNotifiedTargetMillis: Long? = null,
     val sampleRecord: Boolean = false,
     val createdAt: Long? = null,
     val updatedAt: Long? = null
@@ -607,6 +620,9 @@ data class SavingsGoal(
         "frequency" to resolvedFrequency.name,
         "plannedContribution" to plannedContribution.coerceAtLeast(0.0),
         "emergencyFund" to emergencyFund,
+        "reminderEnabled" to reminderEnabled,
+        "reminderDaysBefore" to reminderDaysBefore.coerceIn(0, 30),
+        "reminderHour" to reminderHour.coerceIn(0, 23),
         "sampleRecord" to sampleRecord,
         "createdAt" to System.currentTimeMillis(),
         "updatedAt" to System.currentTimeMillis()

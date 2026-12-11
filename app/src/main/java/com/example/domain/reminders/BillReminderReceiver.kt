@@ -67,6 +67,12 @@ class BootRescheduleReceiver : BroadcastReceiver() {
                     obligations = obligations,
                     timezoneId = timezoneId
                 )
+                val goals = repo.getAllSavingsGoalsOnce()
+                GoalReminderScheduler.rescheduleAll(
+                    context = context.applicationContext,
+                    goals = goals,
+                    timezoneId = timezoneId
+                )
             } finally {
                 pendingResult.finish()
             }

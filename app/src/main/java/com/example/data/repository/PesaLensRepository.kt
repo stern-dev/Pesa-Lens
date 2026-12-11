@@ -25,6 +25,7 @@ import com.example.data.model.DebtStatus
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
 import com.example.data.model.ForecastSnapshot
+import com.example.data.model.GoalMilestone
 import com.example.data.model.ImportBatch
 import com.example.data.model.IncomeSource
 import com.example.data.model.ObligationFrequency
@@ -514,7 +515,71 @@ class PesaLensRepository(
         require(goal.id.isNotBlank()) { "Goal ID required" }
         require(goal.title.trim().isNotEmpty()) { "Goal title is required" }
         require(goal.targetAmount > 0.0) { "Target amount must be positive" }
-        dao.upsertSavingsGoal(goal.toEntity(goal.id, System.currentTimeMillis()))
+        val existing = dao.getSavingsGoal(goal.id)
+        dao.upsertSavingsGoal(
+            goal.toEntity(
+                id = goal.id,
+                nowMillis = System.currentTimeMillis(),
+                createdAtOverride = existing?.createdAtMillis
+            )
+        )
+    }
+
+    suspend fun toggleGoalReminder(goalId: String, enabled: Boolean): Result<Unit> = runLocalOp {
+        val existing = dao.getSavingsGoal(goalId) ?: return@runLocalOp
+        dao.upsertSavingsGoal(
+            existing.copy(
+                reminderEnabled = enabled,
+                lastNotifiedTargetMillis = if (enabled) null else existing.lastNotifiedTargetMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun updateGoalMilestonesAndReminder(
+        goalId: String,
+        milestones: List<GoalMilestone>,
+        reminderEnabled: Boolean,
+        reminderDaysBefore: Int,
+        reminderHour: Int
+    ): Result<Unit> = runLocalOp {
+        val existing = dao.getSavingsGoal(goalId) ?: return@runLocalOp
+        val sanitized = milestones
+            .filter { it.targetAmount > 0.0 && it.deadlineMillis > 0L }
+            .sortedWith(compareBy<GoalMilestone> { it.deadlineMillis }.thenBy { it.targetAmount })
+            .mapIndexed { index, m ->
+                m.copy(
+                    id = m.id.ifBlank { newId("ms_$index") },
+                    title = m.title.trim().ifBlank { "Milestone ${index + 1}" }.take(60)
+                )
+            }
+        dao.upsertSavingsGoal(
+            existing.copy(
+                milestonesJson = LocalJsonCodec.encodeGoalMilestones(sanitized),
+                reminderEnabled = reminderEnabled,
+                reminderDaysBefore = reminderDaysBefore.coerceIn(0, 30),
+                reminderHour = reminderHour.coerceIn(0, 23),
+                lastNotifiedTargetMillis = if (reminderEnabled) null else existing.lastNotifiedTargetMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun markGoalNotified(
+        goalId: String,
+        notifiedTargetMillis: Long
+    ): Result<Unit> = runLocalOp {
+        val existing = dao.getSavingsGoal(goalId) ?: return@runLocalOp
+        dao.upsertSavingsGoal(
+            existing.copy(
+                lastNotifiedTargetMillis = notifiedTargetMillis,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun getAllSavingsGoalsOnce(): List<SavingsGoal> = withContext(Dispatchers.IO) {
+        dao.getSavingsGoalsOnce().map { it.toModel() }
     }
 
     suspend fun contributeToGoal(
@@ -1118,7 +1183,11 @@ class PesaLensRepository(
         )
     }
 
-    private fun SavingsGoal.toEntity(id: String, nowMillis: Long): SavingsGoalEntity =
+    private fun SavingsGoal.toEntity(
+        id: String,
+        nowMillis: Long,
+        createdAtOverride: Long? = null
+    ): SavingsGoalEntity =
         SavingsGoalEntity(
             id = id,
             title = title.trim().take(80),
@@ -1129,8 +1198,17 @@ class PesaLensRepository(
             frequency = resolvedFrequency.name,
             plannedContribution = plannedContribution.coerceAtLeast(0.0),
             emergencyFund = emergencyFund,
+            milestonesJson = LocalJsonCodec.encodeGoalMilestones(
+                milestones
+                    .filter { it.targetAmount > 0.0 && it.deadlineMillis > 0L }
+                    .sortedWith(compareBy<GoalMilestone> { it.deadlineMillis }.thenBy { it.targetAmount })
+            ),
+            reminderEnabled = reminderEnabled,
+            reminderDaysBefore = reminderDaysBefore.coerceIn(0, 30),
+            reminderHour = reminderHour.coerceIn(0, 23),
+            lastNotifiedTargetMillis = lastNotifiedTargetMillis,
             sampleRecord = sampleRecord,
-            createdAtMillis = nowMillis,
+            createdAtMillis = createdAtOverride ?: createdAt ?: nowMillis,
             updatedAtMillis = nowMillis
         )
 

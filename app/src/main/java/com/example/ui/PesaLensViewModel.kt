@@ -13,6 +13,7 @@ import com.example.data.model.DefaultCategories
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialTransaction
 import com.example.data.model.ForecastSnapshot
+import com.example.data.model.GoalMilestone
 import com.example.data.model.ImportBatch
 import com.example.data.model.ImportFormat
 import com.example.data.model.IncomeSource
@@ -724,6 +725,30 @@ class PesaLensViewModel(
     ) {
         runMutation("Goal topped up & account balance updated") {
             repository.contributeToGoal(goal, amount, sourceAccountId, destinationAccountId, currencyCode)
+        }
+    }
+
+    fun toggleGoalReminder(goalId: String, enabled: Boolean) {
+        runMutation(if (enabled) "Goal milestone reminder enabled" else "Goal milestone reminder paused") {
+            repository.toggleGoalReminder(goalId, enabled)
+        }
+    }
+
+    fun updateGoalMilestonesAndReminder(
+        goalId: String,
+        milestones: List<GoalMilestone>,
+        reminderEnabled: Boolean,
+        reminderDaysBefore: Int,
+        reminderHour: Int
+    ) {
+        runMutation("Goal milestones & reminders updated") {
+            repository.updateGoalMilestonesAndReminder(
+                goalId = goalId,
+                milestones = milestones,
+                reminderEnabled = reminderEnabled,
+                reminderDaysBefore = reminderDaysBefore,
+                reminderHour = reminderHour
+            )
         }
     }
 
