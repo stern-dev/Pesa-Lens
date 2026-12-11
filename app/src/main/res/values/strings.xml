@@ -13,7 +13,10 @@
     <string name="import_safety_notice">M-PESA SMS scanning and your financial ledger stay strictly local in SQLite; internet is used only for the free Gemini Coach.</string>
     <string name="sms_vault_title">Local M-PESA SMS Vault</string>
     <string name="sms_permission_rationale_title">Allow Local M-PESA SMS Scanning?</string>
-    <string name="sms_permission_rationale_body">PesaLens reads only Safaricom MPESA confirmation messages from your inbox to extract amounts, fees, counterparties, and balances. Every SMS and ledger record stays strictly inside your device\'s local SQLite vault and is never uploaded.</string>
+    <string name="sms_permission_rationale_body">PesaLens reads only Safaricom MPESA confirmation messages from your inbox and listens for new M-PESA SMS arrivals to automatically extract amounts, fees, counterparties, and balances. Every SMS and ledger record stays strictly inside your device\'s local SQLite vault and is never uploaded.</string>
+    <string name="sms_auto_sync_toggle_label">Auto-import new M-PESA SMS</string>
+    <string name="sms_auto_sync_toggle_subtitle">Automatically post scanned and live incoming receipts to your M-PESA account</string>
+    <string name="sms_restricted_settings_hint">On Android 13+, if SMS stays greyed out in App Permissions, open App Info -> 3-dot menu (⋮) -> Allow restricted settings.</string>
     <string name="chatbot_fab_label">Ask AI</string>
     <string name="chatbot_title">PesaLens Gemini Coach</string>
     <string name="chatbot_input_placeholder">Ask about M-PESA, budgets, loans…</string>
@@ -31,4 +34,17 @@
     <string name="savings_tracker_empty_title">No savings targets set yet</string>
     <string name="savings_tracker_empty_body">Create an emergency fund or target goal to track saved progress and monthly ETA right here.</string>
     <string name="savings_tracker_create_first_goal">Create First Goal</string>
+    <string name="settings_appearance_title">Appearance &amp; Low-Light</string>
+    <string name="settings_dark_theme_label">Dark Theme</string>
+    <string name="settings_dark_theme_on">On • Low-light Obsidian Glass</string>
+    <string name="settings_dark_theme_off">Off • Daylight Ivory Glass</string>
+    <string name="settings_dark_theme_auto_dark">Auto • Following system (Dark)</string>
+    <string name="settings_dark_theme_auto_light">Auto • Following system (Light)</string>
+    <string name="fx_converter_title">East African FX Converter</string>
+    <string name="fx_converter_subtitle">KES • TZS • UGX • RWF cross-border</string>
+    <string name="fx_swap_currencies_cd">Swap source and target currencies</string>
+    <string name="fx_refresh_rates_cd">Refresh live exchange rates</string>
+    <string name="fx_edit_rate">Edit Rate</string>
+    <string name="fx_record_transaction">Record Transaction</string>
+    <string name="fx_attribution">Rates by Exchange Rate-API</string>
 </resources>

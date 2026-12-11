@@ -52,6 +52,8 @@ class PesaLensRepository(
 
     private val dao = db.workspaceDao()
 
+    fun localDatabase(): PesaLensLocalDatabase = db
+
     private fun newId(prefix: String): String = "${prefix}_${UUID.randomUUID()}"
 
     fun observeUserProfile(uid: String = actorUid): Flow<UserProfile?> =

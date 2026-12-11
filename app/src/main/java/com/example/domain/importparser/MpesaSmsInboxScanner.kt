@@ -15,30 +15,31 @@ data class SmsInboxScanBatch(
 
 object MpesaSmsInboxScanner {
 
-    val SMS_INBOX_URI: Uri = Telephony.Sms.Inbox.CONTENT_URI // content://sms/inbox
+    private val smsInboxUri: Uri by lazy { Telephony.Sms.Inbox.CONTENT_URI } // content://sms/inbox
     const val MPESA_SENDER_PRIMARY = "MPESA"
     const val MPESA_SENDER_HYPHENATED = "M-PESA"
 
-    private val PROJECTION = arrayOf(
-        Telephony.Sms._ID,
-        Telephony.Sms.ADDRESS,
-        Telephony.Sms.BODY,
-        Telephony.Sms.DATE
-    )
+    private const val COL_ID = "_id"
+    private const val COL_ADDRESS = "address"
+    private const val COL_BODY = "body"
+    private const val COL_DATE = "date"
+
+    private val PROJECTION = arrayOf(COL_ID, COL_ADDRESS, COL_BODY, COL_DATE)
 
     private const val SELECTION =
-        "UPPER(${Telephony.Sms.ADDRESS}) = ? OR UPPER(${Telephony.Sms.ADDRESS}) = ?"
+        "UPPER($COL_ADDRESS) LIKE ? OR UPPER($COL_ADDRESS) LIKE ? OR " +
+            "UPPER($COL_ADDRESS) LIKE ? OR $COL_BODY LIKE ?"
 
-    private val SELECTION_ARGS = arrayOf(MPESA_SENDER_PRIMARY, MPESA_SENDER_HYPHENATED)
+    private val SELECTION_ARGS = arrayOf("%MPESA%", "%M-PESA%", "%SAFARICOM%", "%Confirmed%")
 
-    private const val SORT_ORDER = "${Telephony.Sms.DATE} DESC"
+    private const val SORT_ORDER = "$COL_DATE DESC"
 
     fun scanInbox(
         contentResolver: ContentResolver,
         timezoneId: String = "Africa/Nairobi"
     ): SmsInboxScanBatch {
         val cursor = contentResolver.query(
-            SMS_INBOX_URI,
+            smsInboxUri,
             PROJECTION,
             SELECTION,
             SELECTION_ARGS,
@@ -59,10 +60,10 @@ object MpesaSmsInboxScanner {
         cursor: Cursor,
         timezoneId: String = "Africa/Nairobi"
     ): SmsInboxScanBatch {
-        val idIdx = cursor.getColumnIndex(Telephony.Sms._ID)
-        val addrIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-        val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-        val dateIdx = cursor.getColumnIndex(Telephony.Sms.DATE)
+        val idIdx = cursor.getColumnIndex(COL_ID)
+        val addrIdx = cursor.getColumnIndex(COL_ADDRESS)
+        val bodyIdx = cursor.getColumnIndex(COL_BODY)
+        val dateIdx = cursor.getColumnIndex(COL_DATE)
 
         var totalRead = 0
         var unparsed = 0
@@ -72,11 +73,13 @@ object MpesaSmsInboxScanner {
 
         while (cursor.moveToNext()) {
             val sender = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty().trim() else ""
-            if (!isMpesaSender(sender)) continue
+            val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
+            val senderIsMpesa = isMpesaSender(sender)
+            val bodyLooksMpesa = !senderIsMpesa && MpesaSmsParser.looksLikeMpesaSms(body)
+            if (!senderIsMpesa && !bodyLooksMpesa) continue
 
             totalRead += 1
             val smsId = if (idIdx >= 0 && !cursor.isNull(idIdx)) cursor.getLong(idIdx) else null
-            val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
             val smsDateMillis = if (dateIdx >= 0 && !cursor.isNull(dateIdx)) {
                 cursor.getLong(dateIdx).takeIf { it > 0L } ?: System.currentTimeMillis()
             } else {
@@ -90,7 +93,9 @@ object MpesaSmsInboxScanner {
             ).getOrNull()
 
             if (parsed == null) {
-                unparsed += 1
+                if (senderIsMpesa) {
+                    unparsed += 1
+                }
                 continue
             }
 
@@ -112,7 +117,12 @@ object MpesaSmsInboxScanner {
 
     fun isMpesaSender(sender: String): Boolean {
         val norm = sender.trim().uppercase(java.util.Locale.US)
-        return norm == MPESA_SENDER_PRIMARY || norm == MPESA_SENDER_HYPHENATED
+        if (norm.isBlank()) return false
+        return norm == MPESA_SENDER_PRIMARY ||
+            norm == MPESA_SENDER_HYPHENATED ||
+            norm.contains("MPESA") ||
+            norm.contains("M-PESA") ||
+            norm.contains("M PESA")
     }
 
     fun toEntity(

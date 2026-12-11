@@ -70,11 +70,15 @@ import com.example.data.model.FinancialTransaction
 import com.example.data.model.SavingsGoal
 import com.example.domain.engine.BudgetAlertSummary
 import com.example.domain.engine.DashboardPeriod
+import com.example.domain.engine.EastAfricanCurrency
 import com.example.domain.engine.FinancialAnalyticsEngine
+import com.example.domain.engine.FxRatesSnapshot
 import com.example.domain.engine.LocaleFormatter
 import com.example.domain.engine.SavingsGoalsDashboardSummary
+import com.example.domain.engine.TransactionPrefill
 import com.example.ui.PesaLensUiState
 import com.example.ui.components.CashFlowBarChart
+import com.example.ui.components.EastAfricanCurrencyConverterCard
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassFilterChip
 import com.example.ui.components.GlassOutlinedButton
@@ -100,7 +104,12 @@ fun PulseScreen(
     onContributeGoal: (SavingsGoal, Double, String, String?) -> Unit,
     onCompleteOnboarding: (String, String, String, String, Boolean) -> Unit,
     onAddAccount: (FinancialAccount) -> Unit,
-    onSeedSample: () -> Unit
+    onSyncMpesaAfterOnboarding: () -> Unit,
+    fxRates: FxRatesSnapshot = FxRatesSnapshot(),
+    onRefreshFxRates: () -> Unit = {},
+    onSetCustomFxRate: (EastAfricanCurrency, EastAfricanCurrency, Double) -> Unit = { _, _, _ -> },
+    onResetCustomFxRate: (EastAfricanCurrency, EastAfricanCurrency) -> Unit = { _, _ -> },
+    onRecordFxTransaction: (TransactionPrefill) -> Unit = {}
 ) {
     val cur = state.locale.currencyCode
     val summary = state.summary
@@ -126,7 +135,7 @@ fun PulseScreen(
                 GuidedSetupCard(
                     onSavePreferences = onCompleteOnboarding,
                     onAddAccount = onAddAccount,
-                    onLoadSampleWorkspace = onSeedSample,
+                    onSyncMpesaAfterOnboarding = onSyncMpesaAfterOnboarding,
                     onOpenImportTab = onOpenImport
                 )
             }
@@ -365,6 +374,25 @@ fun PulseScreen(
                 timezoneId = state.locale.timezoneId,
                 onQuickTopUp = { goal -> topUpTargetGoal = goal },
                 onOpenGoals = onOpenGoals
+            )
+        }
+
+        // Quick East African Currency Converter (KES, TZS, UGX, RWF)
+        item {
+            SectionHeader(
+                title = "Cross-Border FX",
+                subtitle = "Quick East African converter"
+            )
+            EastAfricanCurrencyConverterCard(
+                snapshot = fxRates,
+                accounts = state.accounts,
+                workspaceCurrencyCode = cur,
+                datePattern = state.locale.dateFormatPattern,
+                timezoneId = state.locale.timezoneId,
+                onRefreshRates = onRefreshFxRates,
+                onSaveCustomRate = onSetCustomFxRate,
+                onResetCustomRate = onResetCustomFxRate,
+                onRecordTransaction = onRecordFxTransaction
             )
         }
 

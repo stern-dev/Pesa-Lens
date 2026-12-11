@@ -89,7 +89,6 @@ fun MoneyHubScreen(
     onUpdateIncomeSource: (IncomeSource) -> Unit,
     onExportCsv: (Uri, List<FinancialTransaction>) -> Unit,
     onPickImportUri: (Uri) -> Unit,
-    onTrySampleCsv: () -> Unit,
     onToggleImportRow: (Int) -> Unit,
     onUpdateImportRowCategory: (Int, String, TransactionType) -> Unit,
     onCommitImport: (String) -> Unit,
@@ -99,7 +98,7 @@ fun MoneyHubScreen(
     onCommitMpesaSmsImport: (MpesaSmsParseResult, List<FinancialTransaction>, String) -> Unit,
     smsVaultRecords: List<MpesaSmsEntity> = emptyList(),
     lastSmsScanSummary: SmsInboxScanSummary? = null,
-    onScanMpesaInbox: () -> Unit = {},
+    onSyncMpesaInbox: (Boolean, Boolean) -> Unit = { _, _ -> },
     onImportVaultRecords: (List<MpesaSmsEntity>, String, Boolean) -> Unit = { _, _, _ -> },
     onDeleteVaultRecord: (String) -> Unit = {},
     onClearSmsVault: () -> Unit = {},
@@ -705,7 +704,6 @@ fun MoneyHubScreen(
                             datePattern = state.locale.dateFormatPattern,
                             timezoneId = state.locale.timezoneId,
                             onPickUri = onPickImportUri,
-                            onTrySampleCsv = onTrySampleCsv,
                             onToggleRowApproval = onToggleImportRow,
                             onUpdateRowCategory = onUpdateImportRowCategory,
                             onCommitImport = onCommitImport,
@@ -714,7 +712,7 @@ fun MoneyHubScreen(
                                 mpesaSmsInitialText = null
                                 showMpesaSmsDialog = true
                             },
-                            onShowMessage = onShowMessage
+                            onOpenSmsVault = { selectedTab = 4 }
                         )
                     }
                 }
@@ -729,7 +727,7 @@ fun MoneyHubScreen(
                             localeTag = state.locale.resolvedLocaleTag,
                             datePattern = state.locale.dateFormatPattern,
                             timezoneId = state.locale.timezoneId,
-                            onScanInbox = onScanMpesaInbox,
+                            onSyncInbox = onSyncMpesaInbox,
                             onImportRecordsToLedger = onImportVaultRecords,
                             onDeleteRecord = onDeleteVaultRecord,
                             onClearVault = onClearSmsVault,

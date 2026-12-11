@@ -4,12 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -36,8 +39,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -46,12 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -61,6 +66,7 @@ import com.example.data.model.AccountType
 import com.example.data.model.FinancialAccount
 import com.example.data.repository.SmsInboxScanSummary
 import com.example.domain.engine.LocaleFormatter
+import com.example.domain.importparser.MpesaSmsSyncPreferences
 import com.example.domain.importparser.MpesaSmsTemplateType
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassAccountSelector
@@ -73,9 +79,6 @@ import com.example.ui.components.MoneyAmountText
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusBadge
 import com.example.ui.theme.PesaLensThemeTokens
-
-private const val SMS_PREFS_NAME = "pesalens_sms_prefs"
-private const val KEY_ASKED_READ_SMS = "asked_read_sms"
 
 enum class SmsPermissionStatus {
     GRANTED,
@@ -94,7 +97,7 @@ fun MpesaSmsVaultSection(
     localeTag: String,
     datePattern: String,
     timezoneId: String,
-    onScanInbox: () -> Unit,
+    onSyncInbox: (autoImport: Boolean, combineFee: Boolean) -> Unit,
     onImportRecordsToLedger: (records: List<MpesaSmsEntity>, accountId: String, combineFee: Boolean) -> Unit,
     onDeleteRecord: (String) -> Unit,
     onClearVault: () -> Unit,
@@ -103,19 +106,21 @@ fun MpesaSmsVaultSection(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val glass = PesaLensThemeTokens.glass
-    val prefs = remember(context) { context.getSharedPreferences(SMS_PREFS_NAME, Context.MODE_PRIVATE) }
 
-    var hasAskedBefore by remember { mutableStateOf(prefs.getBoolean(KEY_ASKED_READ_SMS, false)) }
+    var hasAskedBefore by remember { mutableStateOf(MpesaSmsSyncPreferences.hasAskedSmsPermission(context)) }
     var permissionStatus by remember { mutableStateOf(resolveSmsPermissionStatus(context, hasAskedBefore)) }
+    var hasReceivePermission by remember { mutableStateOf(MpesaSmsSyncPreferences.hasReceiveSmsPermission(context)) }
+    var autoImportEnabled by remember { mutableStateOf(MpesaSmsSyncPreferences.isAutoImportEnabled(context)) }
+    var combineFeeWithMain by remember { mutableStateOf(MpesaSmsSyncPreferences.isCombineFeeEnabled(context)) }
     var showRationaleDialog by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
     var onlyUnimported by remember { mutableStateOf(false) }
     var templateFilter by remember { mutableStateOf<MpesaSmsTemplateType?>(null) }
-    var combineFeeWithMain by remember { mutableStateOf(false) }
 
     val defaultMpesaAccId = remember(accounts) {
-        accounts.firstOrNull { it.resolvedType == AccountType.MPESA }?.id
+        accounts.firstOrNull { !it.sampleRecord && it.resolvedType == AccountType.MPESA }?.id
+            ?: accounts.firstOrNull { !it.sampleRecord }?.id
             ?: accounts.firstOrNull()?.id.orEmpty()
     }
     var selectedAccountId by remember(accounts) { mutableStateOf(defaultMpesaAccId) }
@@ -124,6 +129,7 @@ fun MpesaSmsVaultSection(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionStatus = resolveSmsPermissionStatus(context, hasAskedBefore)
+                hasReceivePermission = MpesaSmsSyncPreferences.hasReceiveSmsPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -131,13 +137,15 @@ fun MpesaSmsVaultSection(
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        prefs.edit().putBoolean(KEY_ASKED_READ_SMS, true).apply()
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        MpesaSmsSyncPreferences.markAskedSmsPermission(context)
         hasAskedBefore = true
         permissionStatus = resolveSmsPermissionStatus(context, true)
-        if (granted) {
-            onScanInbox()
+        hasReceivePermission = grants[Manifest.permission.RECEIVE_SMS] == true ||
+            MpesaSmsSyncPreferences.hasReceiveSmsPermission(context)
+        if (grants[Manifest.permission.READ_SMS] == true || MpesaSmsSyncPreferences.hasReadSmsPermission(context)) {
+            onSyncInbox(autoImportEnabled, combineFeeWithMain)
         }
     }
 
@@ -156,7 +164,7 @@ fun MpesaSmsVaultSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Privacy & Permission Card
+        // Privacy, Live Receiver & Inbox Automation Card
         EditorialCard(
             showKenyanRibbon = true,
             showShieldWatermark = true,
@@ -182,19 +190,103 @@ fun MpesaSmsVaultSection(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
+                val statusLabel = when {
+                    permissionStatus == SmsPermissionStatus.GRANTED && hasReceivePermission && autoImportEnabled ->
+                        "Live Auto-Sync Active"
+                    permissionStatus == SmsPermissionStatus.GRANTED ->
+                        "Inbox Scan Ready"
+                    else -> "Local SQLite Only"
+                }
                 StatusBadge(
-                    text = "Local SQLite Only",
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    text = statusLabel,
+                    containerColor = if (permissionStatus == SmsPermissionStatus.GRANTED && autoImportEnabled) {
+                        glass.positive.copy(alpha = 0.2f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer
+                    },
+                    contentColor = if (permissionStatus == SmsPermissionStatus.GRANTED && autoImportEnabled) {
+                        glass.positive
+                    } else {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    }
                 )
             }
 
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Scans content://sms/inbox strictly for sender MPESA, extracts receipts/fees/balances on-device, and indexes transactions in local Room SQLite without uploading your SMS messages.",
+                text = "Scans content://sms/inbox for Safaricom M-PESA confirmations and captures incoming M-PESA messages automatically in your local Room SQLite ledger without uploading SMS data.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            Spacer(Modifier.height(10.dp))
+
+            // Auto-import toggle & fee preference
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .background(glass.glassChip)
+                    .border(BorderStroke(1.dp, glass.glassRimBorder.copy(alpha = 0.55f)), MaterialTheme.shapes.small)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.sms_auto_sync_toggle_label),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = stringResource(R.string.sms_auto_sync_toggle_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Switch(
+                        checked = autoImportEnabled,
+                        onCheckedChange = { enabled ->
+                            autoImportEnabled = enabled
+                            MpesaSmsSyncPreferences.setAutoImportEnabled(context, enabled)
+                            if (enabled && permissionStatus == SmsPermissionStatus.GRANTED) {
+                                onSyncInbox(true, combineFeeWithMain)
+                            }
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("sms_auto_import_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassFilterChip(
+                        selected = !combineFeeWithMain,
+                        onClick = {
+                            combineFeeWithMain = false
+                            MpesaSmsSyncPreferences.setCombineFeeEnabled(context, false)
+                        },
+                        label = { Text("Separate Fees", maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassFilterChip(
+                        selected = combineFeeWithMain,
+                        onClick = {
+                            combineFeeWithMain = true
+                            MpesaSmsSyncPreferences.setCombineFeeEnabled(context, true)
+                        },
+                        label = { Text("Combine Fees", maxLines = 1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -205,7 +297,7 @@ fun MpesaSmsVaultSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
-                            onClick = onScanInbox,
+                            onClick = { onSyncInbox(autoImportEnabled, combineFeeWithMain) },
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
@@ -213,7 +305,10 @@ fun MpesaSmsVaultSection(
                         ) {
                             Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan M-PESA Inbox", maxLines = 1)
+                            Text(
+                                if (autoImportEnabled) "Sync M-PESA Now" else "Scan M-PESA Inbox",
+                                maxLines = 1
+                            )
                         }
                         GlassOutlinedButton(
                             onClick = onOpenFallbackImporter,
@@ -224,6 +319,21 @@ fun MpesaSmsVaultSection(
                             Icon(Icons.Rounded.Sms, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Paste SMS", maxLines = 1)
+                        }
+                    }
+
+                    if (!hasReceivePermission) {
+                        Spacer(Modifier.height(8.dp))
+                        GlassTonalButton(
+                            onClick = {
+                                permissionLauncher.launch(MpesaSmsSyncPreferences.requiredSmsPermissions())
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("enable_live_sms_receiver_button")
+                        ) {
+                            Text("Enable Live Incoming SMS Detection")
                         }
                     }
                 }
@@ -242,7 +352,7 @@ fun MpesaSmsVaultSection(
                         ) {
                             Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan M-PESA Inbox", maxLines = 1)
+                            Text("Connect M-PESA SMS", maxLines = 1)
                         }
                         GlassOutlinedButton(
                             onClick = onOpenFallbackImporter,
@@ -270,13 +380,13 @@ fun MpesaSmsVaultSection(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "READ_SMS permission declined",
+                                text = "SMS permission declined",
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Grant offline SMS access to scan MPESA inbox messages automatically, or continue using zero-permission clipboard/Share import.",
+                            text = "Grant offline SMS access to scan M-PESA inbox history and auto-import incoming receipts, or continue using zero-permission clipboard/Share import.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -325,7 +435,7 @@ fun MpesaSmsVaultSection(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Enable SMS permission under App Settings -> Permissions to scan your MPESA inbox offline, or use Paste / Share without any permissions.",
+                            text = "Enable SMS permission under App Settings -> Permissions to scan your MPESA inbox offline. ${stringResource(R.string.sms_restricted_settings_hint)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -365,7 +475,7 @@ fun MpesaSmsVaultSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Inbox Scan Complete", style = MaterialTheme.typography.titleSmall)
+                        Text("Inbox Sync Summary", style = MaterialTheme.typography.titleSmall)
                         StatusBadge(
                             text = "+${scan.newlySavedCount} saved",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -382,7 +492,7 @@ fun MpesaSmsVaultSection(
             }
         }
 
-        // Batch Ledger Promotion Card when unimported vault items exist
+        // Batch Ledger Promotion Card when unimported vault items remain (e.g. auto-import off)
         if (unimportedRecords.isNotEmpty()) {
             EditorialCard(modifier = Modifier.testTag("vault_ledger_promotion_card")) {
                 SectionHeader(
@@ -391,7 +501,7 @@ fun MpesaSmsVaultSection(
                 )
                 if (accounts.isEmpty()) {
                     Text(
-                        text = "Add an M-PESA account in the Accounts tab before importing vault receipts into your cash-flow ledger.",
+                        text = "Tap Sync M-PESA Now or add an M-PESA account in Accounts to post receipts into your cash-flow ledger.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -404,24 +514,6 @@ fun MpesaSmsVaultSection(
                         onSelect = { selectedAccountId = it },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        GlassFilterChip(
-                            selected = !combineFeeWithMain,
-                            onClick = { combineFeeWithMain = false },
-                            label = { Text("Separate Fees", maxLines = 1) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        GlassFilterChip(
-                            selected = combineFeeWithMain,
-                            onClick = { combineFeeWithMain = true },
-                            label = { Text("Combine Fees", maxLines = 1) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = {
@@ -513,7 +605,7 @@ fun MpesaSmsVaultSection(
             EditorialCard {
                 Text(
                     text = if (records.isEmpty()) {
-                        "Your local M-PESA SMS Vault is empty. Tap 'Scan M-PESA Inbox' above to parse historical Safaricom receipts offline, or use 'Paste / Share'."
+                        "Your local M-PESA SMS Vault is empty. Connect SMS permissions above to auto-scan real Safaricom receipts and listen for live confirmations, or paste an SMS manually."
                     } else {
                         "No stored SMS receipts match the current filter."
                     },
@@ -659,7 +751,7 @@ fun MpesaSmsVaultSection(
                         style = MaterialTheme.typography.bodyMedium
                     )
                     StatusBadge(
-                        text = "Local SQLite Vault • Sender MPESA Only",
+                        text = "Local SQLite Vault • Safaricom M-PESA Only",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -669,15 +761,15 @@ fun MpesaSmsVaultSection(
                 Button(
                     onClick = {
                         showRationaleDialog = false
-                        prefs.edit().putBoolean(KEY_ASKED_READ_SMS, true).apply()
+                        MpesaSmsSyncPreferences.markAskedSmsPermission(context)
                         hasAskedBefore = true
-                        permissionLauncher.launch(Manifest.permission.READ_SMS)
+                        permissionLauncher.launch(MpesaSmsSyncPreferences.requiredSmsPermissions())
                     },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("sms_rationale_confirm_button")
                 ) {
-                    Text("Allow Offline Scan")
+                    Text("Allow SMS Auto-Sync")
                 }
             },
             dismissButton = {
@@ -693,11 +785,7 @@ fun MpesaSmsVaultSection(
 }
 
 fun resolveSmsPermissionStatus(context: Context, hasAskedBefore: Boolean): SmsPermissionStatus {
-    val granted = ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.READ_SMS
-    ) == PackageManager.PERMISSION_GRANTED
-    if (granted) return SmsPermissionStatus.GRANTED
+    if (MpesaSmsSyncPreferences.hasReadSmsPermission(context)) return SmsPermissionStatus.GRANTED
 
     if (!hasAskedBefore) return SmsPermissionStatus.NOT_REQUESTED
 

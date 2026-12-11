@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -33,7 +32,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -83,7 +81,6 @@ fun MpesaSmsImporterDialog(
     val glass = PesaLensThemeTokens.glass
 
     var smsText by remember { mutableStateOf(initialSmsText.orEmpty()) }
-    var sampleIndex by remember { mutableIntStateOf(0) }
     var autoFilledFromClipboard by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialSmsText) {
@@ -175,7 +172,7 @@ fun MpesaSmsImporterDialog(
                     Column {
                         Text("One-Tap M-PESA SMS", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "Paste, share, or test a confirmation message",
+                            text = "Paste or share an M-PESA confirmation message",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -206,22 +203,6 @@ fun MpesaSmsImporterDialog(
                         Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Paste Clipboard", maxLines = 1)
-                    }
-
-                    GlassOutlinedButton(
-                        onClick = {
-                            val sample = MpesaSmsParser.sampleMessages[sampleIndex % MpesaSmsParser.sampleMessages.size]
-                            sampleIndex += 1
-                            smsText = sample.second
-                            autoFilledFromClipboard = false
-                        },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("mpesa_sms_sample_button")
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Sample SMS", maxLines = 1)
                     }
 
                     if (smsText.isNotBlank()) {

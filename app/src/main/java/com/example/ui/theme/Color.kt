@@ -82,3 +82,50 @@ val AmbientForestBloom = Color(0x280C6B3C)
 val AmbientEmeraldBloomDark = Color(0x3016A35B)
 val AmbientCrimsonBloomDark = Color(0x28C92232)
 val AmbientForestBloomDark = Color(0x220A5932)
+
+// Kenyan Daylight Ivory Glass (Light Mode)
+val LightSavannahEmeraldPrimary = Color(0xFF066E38)
+val LightSavannahEmeraldOnPrimary = Color(0xFFFFFFFF)
+val LightSavannahEmeraldContainer = Color(0xFFCDEFD9)
+val LightSavannahEmeraldOnContainer = Color(0xFF042D16)
+
+val LightShieldSlateSecondary = Color(0xFF2B4237)
+val LightShieldSlateOnSecondary = Color(0xFFFFFFFF)
+val LightShieldSlateContainer = Color(0xFFDCE7E1)
+val LightShieldSlateOnContainer = Color(0xFF13211A)
+
+val LightMaasaiCrimsonTertiary = Color(0xFFB81D2B)
+val LightMaasaiCrimsonOnTertiary = Color(0xFFFFFFFF)
+val LightMaasaiCrimsonContainer = Color(0xFFFDE0E2)
+val LightMaasaiCrimsonOnContainer = Color(0xFF4A0810)
+
+val LightAlertError = Color(0xFFC62828)
+val LightAlertOnError = Color(0xFFFFFFFF)
+val LightAlertContainer = Color(0xFFFFDAD6)
+val LightAlertOnContainer = Color(0xFF410002)
+
+val LightWarningBronze = Color(0xFF9F6000)
+
+val LightObsidianInk = Color(0xFF0F1713)
+val LightSageSlateInk = Color(0xFF425249)
+val LightIvoryOutline = Color(0xFF6B7E74)
+val LightIvoryOutlineVariant = Color(0xFFC3D0C9)
+
+val LightIvoryCanvasTop = Color(0xFFF6FAF7)
+val LightIvoryCanvasBase = Color(0xFFEEF3F0)
+val LightIvoryCanvasBottom = Color(0xFFE5ECE8)
+val LightIvorySurfaceVariant = Color(0xFFDDE6E1)
+
+val LightGlassCard = Color(0xECFFFFFF)
+val LightGlassChip = Color(0xDDE4ECE7)
+val LightGlassInput = Color(0xF5FFFFFF)
+val LightGlassDialog = Color(0xFAFFFFFF)
+val LightGlassChrome = Color(0xF2F7FAF8)
+val LightGlassSheen = Color(0x52FFFFFF)
+val LightGlassBorder = Color(0x45182B21)
+val LightGlassChromeBorder = Color(0x2E182B21)
+
+val LightAmbientEmeraldBloom = Color(0x260F9452)
+val LightAmbientCrimsonBloom = Color(0x18CE1126)
+val LightAmbientForestBloom = Color(0x1E086B3B)
+

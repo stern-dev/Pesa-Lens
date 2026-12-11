@@ -15,6 +15,9 @@ interface MpesaSmsDao {
     @Query("SELECT COUNT(*) FROM mpesa_sms_records WHERE imported_to_ledger = 0")
     fun observeUnimportedCount(): Flow<Int>
 
+    @Query("SELECT * FROM mpesa_sms_records WHERE imported_to_ledger = 0 ORDER BY timestamp_millis DESC")
+    suspend fun getUnimported(): List<MpesaSmsEntity>
+
     @Query("SELECT * FROM mpesa_sms_records WHERE transaction_code = :code LIMIT 1")
     suspend fun findByTransactionCode(code: String): MpesaSmsEntity?
 

@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,14 +9,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -35,7 +33,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -45,7 +42,6 @@ import com.example.data.model.ImportBatch
 import com.example.data.model.TransactionType
 import com.example.domain.engine.LocaleFormatter
 import com.example.domain.importparser.ImportPreviewResult
-import com.example.domain.importparser.StatementImportEngine
 import com.example.ui.components.EditorialCard
 import com.example.ui.components.GlassDropdownMenu
 import com.example.ui.components.GlassOutlinedButton
@@ -66,15 +62,13 @@ fun StatementImportSection(
     datePattern: String,
     timezoneId: String,
     onPickUri: (Uri) -> Unit,
-    onTrySampleCsv: () -> Unit,
     onToggleRowApproval: (Int) -> Unit,
     onUpdateRowCategory: (Int, String, TransactionType) -> Unit,
     onCommitImport: (String) -> Unit,
     onDismissPreview: () -> Unit,
     onOpenMpesaSmsImporter: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onOpenSmsVault: () -> Unit
 ) {
-    val context = LocalContext.current
     var selectedAccountId by remember(accounts) {
         mutableStateOf(accounts.firstOrNull()?.id.orEmpty())
     }
@@ -194,31 +188,26 @@ fun StatementImportSection(
                             )
                         )
                     },
-                    modifier = Modifier.weight(1f).testTag("pick_statement_button")
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("pick_statement_button")
                 ) {
                     Icon(Icons.Rounded.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Upload CSV / PDF")
+                    Text("Upload CSV / PDF", maxLines = 1)
                 }
                 GlassTonalButton(
-                    onClick = onTrySampleCsv,
-                    modifier = Modifier.weight(1f).testTag("preview_template_csv_button")
+                    onClick = onOpenSmsVault,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("open_sms_auto_sync_button")
                 ) {
-                    Text("Test CSV Template")
+                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("SMS Auto-Sync", maxLines = 1)
                 }
-            }
-
-            Spacer(Modifier.height(6.dp))
-            TextButton(
-                onClick = {
-                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("PesaLens CSV Template", StatementImportEngine.cleanCsvTemplate))
-                    onShowMessage("Clean CSV template copied to clipboard")
-                }
-            ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Copy Clean CSV Template Headers")
             }
         }
 

@@ -389,7 +389,8 @@ fun MoneyAmountText(
     formatted: String,
     isDisplay: Boolean = false,
     isTitle: Boolean = false,
-    color: Color = MaterialTheme.colorScheme.onSurface
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    modifier: Modifier = Modifier
 ) {
     Text(
         text = formatted,
@@ -400,7 +401,8 @@ fun MoneyAmountText(
         },
         color = color,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
     )
 }
 

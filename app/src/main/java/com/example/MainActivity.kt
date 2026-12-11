@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -54,7 +55,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,16 +71,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.core.configureAppCheck
+import com.example.data.repository.EastAfricanFxRepository
 import com.example.data.repository.LocalMpesaSmsRepository
 import com.example.data.repository.PesaLensRepository
 import com.example.domain.ai.GeminiExplanationService
+import com.example.domain.engine.TransactionPrefill
+import com.example.domain.importparser.MpesaSmsSyncPreferences
 import com.example.domain.reminders.BillReminderConstants
 import com.example.domain.reminders.BillReminderScheduler
 import com.example.ui.PesaLensUiState
@@ -94,8 +103,11 @@ import com.example.ui.screens.MoneyHubScreen
 import com.example.ui.screens.PlanningAndDebtScreen
 import com.example.ui.screens.PulseScreen
 import com.example.ui.screens.SettingsDialog
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.PesaLensTheme
 import com.example.ui.theme.PesaLensThemeTokens
+import com.example.ui.theme.ThemePreferenceResolver
+import com.example.ui.theme.ThemePreferenceStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -109,22 +121,41 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         BillReminderScheduler.ensureNotificationChannel(this)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
+        val themeStore = ThemePreferenceStore(applicationContext)
         captureIncomingIntents(intent)
 
         setContent {
             val sharedSms by sharedSmsFlow.collectAsStateWithLifecycle()
             val openBillsTab by openBillsTabFlow.collectAsStateWithLifecycle()
-            PesaLensTheme {
+            val themeMode by themeStore.themeMode.collectAsStateWithLifecycle()
+            val systemInDark = isSystemInDarkTheme()
+            val resolvedDarkTheme = ThemePreferenceResolver.resolveIsDarkTheme(themeMode, systemInDark)
+
+            SideEffect {
+                val barStyle = if (resolvedDarkTheme) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+
+            PesaLensTheme(darkTheme = resolvedDarkTheme) {
                 AmbientGlassBackdrop(modifier = Modifier.fillMaxSize()) {
                     AppNavigation(
                         sharedSmsText = sharedSms,
                         onConsumeSharedSms = { _sharedSmsFlow.value = null },
                         openBillsTab = openBillsTab,
-                        onConsumeOpenBillsTab = { _openBillsTabFlow.value = false }
+                        onConsumeOpenBillsTab = { _openBillsTabFlow.value = false },
+                        themeMode = themeMode,
+                        resolvedDarkTheme = resolvedDarkTheme,
+                        onSelectThemeMode = themeStore::setThemeMode
                     )
                 }
             }
@@ -168,7 +199,10 @@ fun AppNavigation(
     sharedSmsText: String? = null,
     onConsumeSharedSms: () -> Unit = {},
     openBillsTab: Boolean = false,
-    onConsumeOpenBillsTab: () -> Unit = {}
+    onConsumeOpenBillsTab: () -> Unit = {},
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    resolvedDarkTheme: Boolean = true,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {}
 ) {
     val viewModel: PesaLensViewModel = viewModel(
         factory = viewModelFactory {
@@ -176,13 +210,15 @@ fun AppNavigation(
                 val app = checkNotNull(this[APPLICATION_KEY])
                 val repo = PesaLensRepository(app)
                 val smsRepo = LocalMpesaSmsRepository(app)
+                val fxRepo = EastAfricanFxRepository(app)
                 val ai = GeminiExplanationService()
                 PesaLensViewModel(
                     repository = repo,
                     smsRepository = smsRepo,
                     aiService = ai,
                     currentUserId = PesaLensRepository.LOCAL_USER_ID,
-                    displayName = "Offline Vault"
+                    displayName = "Offline Vault",
+                    fxRepository = fxRepo
                 )
             }
         }
@@ -192,7 +228,10 @@ fun AppNavigation(
         sharedSmsText = sharedSmsText,
         onConsumeSharedSms = onConsumeSharedSms,
         openBillsTab = openBillsTab,
-        onConsumeOpenBillsTab = onConsumeOpenBillsTab
+        onConsumeOpenBillsTab = onConsumeOpenBillsTab,
+        themeMode = themeMode,
+        resolvedDarkTheme = resolvedDarkTheme,
+        onSelectThemeMode = onSelectThemeMode
     )
 }
 
@@ -203,9 +242,13 @@ private fun PesaLensWorkspace(
     sharedSmsText: String?,
     onConsumeSharedSms: () -> Unit,
     openBillsTab: Boolean,
-    onConsumeOpenBillsTab: () -> Unit
+    onConsumeOpenBillsTab: () -> Unit,
+    themeMode: AppThemeMode,
+    resolvedDarkTheme: Boolean,
+    onSelectThemeMode: (AppThemeMode) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -220,6 +263,7 @@ private fun PesaLensWorkspace(
     val smsVaultRecords by viewModel.smsVaultRecords.collectAsStateWithLifecycle()
     val lastSmsScanSummary by viewModel.lastSmsScanSummary.collectAsStateWithLifecycle()
     val chatUiState by viewModel.chatUiState.collectAsStateWithLifecycle()
+    val fxRates by viewModel.fxRates.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(PesaLensTab.PULSE) }
@@ -227,6 +271,7 @@ private fun PesaLensWorkspace(
     var planningSubTab by remember { mutableIntStateOf(0) }
     var dismissedBudgetAlertFingerprint by remember { mutableStateOf<String?>(null) }
     var showAddTxDialog by remember { mutableStateOf(false) }
+    var txPrefill by remember { mutableStateOf<TransactionPrefill?>(null) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showChatSheet by remember { mutableStateOf(false) }
 
@@ -239,6 +284,40 @@ private fun PesaLensWorkspace(
                 timezoneId = readySnapshot.locale.timezoneId
             )
         }
+    }
+
+    LaunchedEffect(readySnapshot != null) {
+        val s = readySnapshot ?: return@LaunchedEffect
+        if (MpesaSmsSyncPreferences.shouldRunAutoSync(context)) {
+            viewModel.syncMpesaInbox(
+                context = context,
+                timezoneId = s.locale.timezoneId,
+                currencyCode = s.locale.currencyCode,
+                localeTag = s.locale.resolvedLocaleTag,
+                autoImport = MpesaSmsSyncPreferences.isAutoImportEnabled(context),
+                combineFeeWithMain = MpesaSmsSyncPreferences.isCombineFeeEnabled(context),
+                userInitiated = false
+            )
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, readySnapshot != null) {
+        val observer = LifecycleEventObserver { _, event ->
+            val s = readySnapshot ?: return@LifecycleEventObserver
+            if (event == Lifecycle.Event.ON_RESUME && MpesaSmsSyncPreferences.shouldRunAutoSync(context)) {
+                viewModel.syncMpesaInbox(
+                    context = context,
+                    timezoneId = s.locale.timezoneId,
+                    currencyCode = s.locale.currencyCode,
+                    localeTag = s.locale.resolvedLocaleTag,
+                    autoImport = MpesaSmsSyncPreferences.isAutoImportEnabled(context),
+                    combineFeeWithMain = MpesaSmsSyncPreferences.isCombineFeeEnabled(context),
+                    userInitiated = false
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(sharedSmsText) {
@@ -448,9 +527,12 @@ private fun PesaLensWorkspace(
                                         dismissedBudgetAlertFingerprint = dismissedBudgetAlertFingerprint,
                                         onDismissBudgetAlert = { fp -> dismissedBudgetAlertFingerprint = fp },
                                         onSelectPeriod = viewModel::selectPeriod,
-                                        onQuickAddTransaction = { showAddTxDialog = true },
+                                        onQuickAddTransaction = {
+                                            txPrefill = null
+                                            showAddTxDialog = true
+                                        },
                                         onOpenImport = {
-                                            moneyHubSubTab = 3
+                                            moneyHubSubTab = 4
                                             currentTab = PesaLensTab.MONEY_HUB
                                         },
                                         onOpenDecisionRoom = { currentTab = PesaLensTab.DECISION_ROOM },
@@ -468,7 +550,25 @@ private fun PesaLensWorkspace(
                                         },
                                         onCompleteOnboarding = viewModel::savePreferences,
                                         onAddAccount = viewModel::addAccount,
-                                        onSeedSample = viewModel::seedSampleWorkspace
+                                        onSyncMpesaAfterOnboarding = {
+                                            viewModel.syncMpesaInbox(
+                                                context = context,
+                                                timezoneId = s.locale.timezoneId,
+                                                currencyCode = s.locale.currencyCode,
+                                                localeTag = s.locale.resolvedLocaleTag,
+                                                autoImport = MpesaSmsSyncPreferences.isAutoImportEnabled(context),
+                                                combineFeeWithMain = MpesaSmsSyncPreferences.isCombineFeeEnabled(context),
+                                                userInitiated = true
+                                            )
+                                        },
+                                        fxRates = fxRates,
+                                        onRefreshFxRates = { viewModel.refreshFxRates(userInitiated = true) },
+                                        onSetCustomFxRate = viewModel::setCustomFxRate,
+                                        onResetCustomFxRate = viewModel::resetCustomFxRate,
+                                        onRecordFxTransaction = { prefill ->
+                                            txPrefill = prefill
+                                            showAddTxDialog = true
+                                        }
                                     )
 
                                     PesaLensTab.MONEY_HUB -> MoneyHubScreen(
@@ -476,7 +576,10 @@ private fun PesaLensWorkspace(
                                         initialSubTab = moneyHubSubTab,
                                         importPreview = importPreview,
                                         lastImportSummary = lastImportSummary,
-                                        onOpenAddTransaction = { showAddTxDialog = true },
+                                        onOpenAddTransaction = {
+                                            txPrefill = null
+                                            showAddTxDialog = true
+                                        },
                                         onAddAccount = viewModel::addAccount,
                                         onUpdateAccount = viewModel::updateAccount,
                                         onReconcileAccount = viewModel::reconcileAccount,
@@ -504,9 +607,6 @@ private fun PesaLensWorkspace(
                                                 s.locale.timezoneId
                                             )
                                         },
-                                        onTrySampleCsv = {
-                                            viewModel.importTemplateCsvDemo(s.transactions, s.locale.timezoneId)
-                                        },
                                         onToggleImportRow = viewModel::toggleImportRowApproval,
                                         onUpdateImportRowCategory = viewModel::updateImportRowCategory,
                                         onCommitImport = { accId ->
@@ -525,8 +625,16 @@ private fun PesaLensWorkspace(
                                         },
                                         smsVaultRecords = smsVaultRecords,
                                         lastSmsScanSummary = lastSmsScanSummary,
-                                        onScanMpesaInbox = {
-                                            viewModel.scanMpesaInbox(context.contentResolver, s.locale.timezoneId)
+                                        onSyncMpesaInbox = { autoImport, combineFee ->
+                                            viewModel.syncMpesaInbox(
+                                                context = context,
+                                                timezoneId = s.locale.timezoneId,
+                                                currencyCode = s.locale.currencyCode,
+                                                localeTag = s.locale.resolvedLocaleTag,
+                                                autoImport = autoImport,
+                                                combineFeeWithMain = combineFee,
+                                                userInitiated = true
+                                            )
                                         },
                                         onImportVaultRecords = { records, accId, combineFee ->
                                             viewModel.importVaultRecordsToLedger(
@@ -618,7 +726,11 @@ private fun PesaLensWorkspace(
                                         allCategories = s.allCategories,
                                         currencyCode = s.locale.currencyCode,
                                         localeTag = s.locale.resolvedLocaleTag,
-                                        onDismiss = { showAddTxDialog = false },
+                                        prefill = txPrefill,
+                                        onDismiss = {
+                                            showAddTxDialog = false
+                                            txPrefill = null
+                                        },
                                         onSave = viewModel::addTransaction
                                     )
                                 }
@@ -627,9 +739,11 @@ private fun PesaLensWorkspace(
                                     SettingsDialog(
                                         profile = s.profile,
                                         transactionCount = s.transactions.size,
+                                        themeMode = themeMode,
+                                        resolvedDarkTheme = resolvedDarkTheme,
+                                        onSelectThemeMode = onSelectThemeMode,
                                         onDismiss = { showSettingsDialog = false },
                                         onSaveLocale = viewModel::savePreferences,
-                                        onLoadSample = viewModel::seedSampleWorkspace,
                                         onClearSample = viewModel::clearSampleWorkspace,
                                         onExportCsvUri = { uri ->
                                             viewModel.exportTransactionsCsv(

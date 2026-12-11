@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -22,7 +23,9 @@ import com.example.data.model.SimulationTemplate
 import com.example.data.model.TransactionType
 import com.example.data.model.UpcomingObligation
 import com.example.data.model.UserProfile
+import com.example.data.repository.EastAfricanFxRepository
 import com.example.data.repository.LocalMpesaSmsRepository
+import com.example.data.repository.MpesaSmsAutoImporter
 import com.example.data.repository.PesaLensRepository
 import com.example.data.repository.SmsInboxScanSummary
 import com.example.domain.ai.AiExplanationState
@@ -40,7 +43,9 @@ import com.example.domain.engine.DebtAndForecastEngine
 import com.example.domain.engine.DebtStrategyComparison
 import com.example.domain.engine.DecisionSimulationInput
 import com.example.domain.engine.DecisionSimulationResult
+import com.example.domain.engine.EastAfricanCurrency
 import com.example.domain.engine.FinancialAnalyticsEngine
+import com.example.domain.engine.FxRatesSnapshot
 import com.example.domain.engine.FinancialHealthAssessment
 import com.example.domain.engine.FinancialInsight
 import com.example.domain.engine.ForecastAnalysis
@@ -129,7 +134,8 @@ class PesaLensViewModel(
     private val smsRepository: LocalMpesaSmsRepository,
     private val aiService: GeminiExplanationService,
     private val currentUserId: String = PesaLensRepository.LOCAL_USER_ID,
-    displayName: String = "Offline Vault"
+    displayName: String = "Offline Vault",
+    private val fxRepository: EastAfricanFxRepository? = null
 ) : ViewModel() {
 
     private val _params = MutableStateFlow(FilterAndForecastParams())
@@ -168,6 +174,9 @@ class PesaLensViewModel(
     private val _chatUiState = MutableStateFlow(ChatbotUiState())
     val chatUiState: StateFlow<ChatbotUiState> = _chatUiState.asStateFlow()
 
+    private val _fxRates = MutableStateFlow(fxRepository?.loadSnapshot() ?: FxRatesSnapshot())
+    val fxRates: StateFlow<FxRatesSnapshot> = _fxRates.asStateFlow()
+
     val smsVaultRecords: StateFlow<List<MpesaSmsEntity>> = smsRepository.allSmsRecords
         .stateIn(
             scope = viewModelScope,
@@ -178,6 +187,8 @@ class PesaLensViewModel(
     private var decisionAiJob: Job? = null
     private var insightsAiJob: Job? = null
     private var chatJob: Job? = null
+    private var smsSyncJob: Job? = null
+    private var fxRefreshJob: Job? = null
     private var lastSubmittedPrompt: String? = null
 
     init {
@@ -186,6 +197,9 @@ class PesaLensViewModel(
                 .onFailure { err ->
                     Log.w(TAG, "Local profile initialization warning: ${err.message}")
                 }
+        }
+        if (fxRepository != null && fxRepository.isCacheStale(_fxRates.value)) {
+            refreshFxRates(userInitiated = false)
         }
     }
 
@@ -369,21 +383,94 @@ class PesaLensViewModel(
         }
     }
 
-    // Offline SMS Inbox Scanning & Room Vault Operations
-    fun scanMpesaInbox(contentResolver: ContentResolver, timezoneId: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
-            val res = smsRepository.scanAndStoreInbox(contentResolver, timezoneId)
-            _isBusy.value = false
-            res.onSuccess { summary ->
-                _lastSmsScanSummary.value = summary
-                _snackbarMessage.value = if (summary.totalMessagesRead == 0) {
-                    "No messages from sender MPESA found in inbox."
-                } else {
-                    "Scanned ${summary.totalMessagesRead} MPESA SMS • Saved ${summary.newlySavedCount} new • Skipped ${summary.duplicatesSkippedCount} duplicates"
+    fun refreshFxRates(userInitiated: Boolean = true) {
+        val repo = fxRepository ?: return
+        if (fxRefreshJob?.isActive == true) return
+        fxRefreshJob = viewModelScope.launch {
+            _fxRates.update { it.copy(isRefreshing = true) }
+            val res = repo.refreshLiveRates()
+            res.onSuccess { fresh ->
+                _fxRates.value = fresh.copy(isRefreshing = false)
+                if (userInitiated) {
+                    _snackbarMessage.value = "Updated East African FX rates"
+                }
+            }.onFailure {
+                _fxRates.update { it.copy(isRefreshing = false) }
+                if (userInitiated) {
+                    _snackbarMessage.value = "Offline — using cached East African FX rates"
+                }
+            }
+        }
+    }
+
+    fun setCustomFxRate(from: EastAfricanCurrency, to: EastAfricanCurrency, rate: Double) {
+        val repo = fxRepository ?: return
+        if (from == to || !rate.isFinite() || rate <= 0.0) {
+            _snackbarMessage.value = "Enter a valid positive exchange rate"
+            return
+        }
+        _fxRates.value = repo.setCustomPairRate(from, to, rate)
+        _snackbarMessage.value = "Custom rate saved for ${from.code} → ${to.code}"
+    }
+
+    fun resetCustomFxRate(from: EastAfricanCurrency, to: EastAfricanCurrency) {
+        val repo = fxRepository ?: return
+        _fxRates.value = repo.clearCustomPairRate(from, to)
+        _snackbarMessage.value = "Restored market rate for ${from.code} → ${to.code}"
+    }
+
+    // Offline SMS Inbox Scanning, Auto-Promotion & Room Vault Operations
+    fun syncMpesaInbox(
+        context: Context,
+        timezoneId: String,
+        currencyCode: String,
+        localeTag: String,
+        autoImport: Boolean,
+        combineFeeWithMain: Boolean,
+        userInitiated: Boolean = true
+    ) {
+        if (smsSyncJob?.isActive == true) return
+        smsSyncJob = viewModelScope.launch {
+            if (userInitiated) _isBusy.value = true
+            val res = MpesaSmsAutoImporter.scanInboxAndAutoImport(
+                context = context.applicationContext,
+                db = repository.localDatabase(),
+                repository = repository,
+                smsRepository = smsRepository,
+                timezoneId = timezoneId,
+                currencyCode = currencyCode,
+                localeTag = localeTag,
+                autoImportEnabled = autoImport,
+                combineFeeWithMain = combineFeeWithMain
+            )
+            if (userInitiated) _isBusy.value = false
+            res.onSuccess { sync ->
+                _lastSmsScanSummary.value = sync.scanSummary
+                if (sync.batchMeta != null) {
+                    _lastImportSummary.value = sync.batchMeta
+                }
+                val summary = sync.scanSummary
+                when {
+                    sync.importedLedgerCount > 0 -> {
+                        _snackbarMessage.value =
+                            "Synced ${sync.importedLedgerCount} new M-PESA transaction(s) to ledger"
+                    }
+                    summary.newlySavedCount > 0 -> {
+                        _snackbarMessage.value =
+                            "Found ${summary.newlySavedCount} new M-PESA SMS receipt(s) in vault"
+                    }
+                    userInitiated -> {
+                        _snackbarMessage.value = if (summary.totalMessagesRead == 0) {
+                            "No M-PESA SMS messages found in your device inbox."
+                        } else {
+                            "All ${summary.parsedCount} M-PESA receipt(s) are already synced (${sync.duplicateLedgerSkippedCount + summary.duplicatesSkippedCount} duplicates skipped)"
+                        }
+                    }
                 }
             }.onFailure { err ->
-                _snackbarMessage.value = err.localizedMessage ?: "Unable to scan SMS inbox."
+                if (userInitiated) {
+                    _snackbarMessage.value = err.localizedMessage ?: "Unable to scan SMS inbox."
+                }
             }
         }
     }
@@ -542,12 +629,6 @@ class PesaLensViewModel(
     fun addCustomCategory(category: String, current: List<String>) {
         runMutation("Category '$category' added") {
             repository.addCustomCategory(category, current)
-        }
-    }
-
-    fun seedSampleWorkspace() {
-        runMutation("Kenyan sample workspace loaded") {
-            repository.seedKenyanSampleWorkspace()
         }
     }
 
@@ -818,17 +899,6 @@ class PesaLensViewModel(
                 _snackbarMessage.value = err.message ?: "Import failed"
             }
         }
-    }
-
-    fun importTemplateCsvDemo(existing: List<FinancialTransaction>, timezoneId: String) {
-        val res = StatementImportEngine.parseCsvText(
-            fileName = "pesalens_sample_statement.csv",
-            rawText = StatementImportEngine.cleanCsvTemplate,
-            existingTransactions = existing,
-            timezoneId = timezoneId
-        )
-        res.onSuccess { _importPreview.value = it }
-            .onFailure { _snackbarMessage.value = it.message }
     }
 
     fun toggleImportRowApproval(rowIndex: Int) {

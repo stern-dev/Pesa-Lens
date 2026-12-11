@@ -21,6 +21,9 @@ interface WorkspaceDao {
     @Query("SELECT * FROM financial_accounts")
     fun observeAccounts(): Flow<List<FinancialAccountEntity>>
 
+    @Query("SELECT * FROM financial_accounts")
+    suspend fun getAccountsOnce(): List<FinancialAccountEntity>
+
     @Query("SELECT * FROM financial_accounts WHERE id = :id LIMIT 1")
     suspend fun getAccount(id: String): FinancialAccountEntity?
 
@@ -38,6 +41,9 @@ interface WorkspaceDao {
 
     @Query("SELECT * FROM financial_transactions ORDER BY dateMillis DESC")
     fun observeTransactions(): Flow<List<FinancialTransactionEntity>>
+
+    @Query("SELECT * FROM financial_transactions ORDER BY dateMillis DESC")
+    suspend fun getTransactionsOnce(): List<FinancialTransactionEntity>
 
     @Query("SELECT * FROM financial_transactions WHERE id = :id LIMIT 1")
     suspend fun getTransaction(id: String): FinancialTransactionEntity?

@@ -41,12 +41,6 @@ data class MpesaSmsParseResult(
 
 object MpesaSmsParser {
 
-    val sampleMessages: List<Pair<String, String>> = listOf(
-        "PayBill (KPLC)" to "UA94K7L2MP Confirmed. Ksh4,200.00 sent to KPLC PREPAID for account 1423901122 on 9/12/26 at 10:05 AM New M-PESA balance is Ksh10,120.00. Transaction cost, Ksh23.00.",
-        "Buy Goods (Naivas)" to "UB81M4P9QR Confirmed. Ksh1,850.00 paid to NAIVAS SUPERMARKET WESTLANDS. on 9/12/26 at 6:40 PM.New M-PESA balance is Ksh8,270.00. Transaction cost, Ksh0.00.",
-        "Received Money" to "UC72N5X1VT Confirmed.You have received Ksh15,000.00 from JANE WANJIKU 0722111222 on 8/12/26 at 9:30 AM New M-PESA balance is Ksh23,270.00."
-    )
-
     private val receiptPrefixRegex = Regex("""^\s*([A-Z0-9]{8,14})\s+Confirmed\b""", RegexOption.IGNORE_CASE)
     private val receiptAnywhereRegex = Regex("""\b([A-Z0-9]{8,14})\s+Confirmed\b""", RegexOption.IGNORE_CASE)
     private val currencyAmountRegex = Regex(
